@@ -22,9 +22,15 @@ const routeTitles = {
   "/login": "Sign in",
 };
 
+// Vite sets BASE_URL to "/" in dev and "/brand-workspace/" in the production
+// build. Trailing slash removed so we can prefix/strip it cleanly.
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
+
 function normalisePath(path) {
   if (!path) return "/";
-  const clean = path.split("?")[0].replace(/\/+$/, "");
+  let clean = path.split("?")[0].replace(/\/+$/, "");
+  // Strip the deploy base (e.g. "/brand-workspace") so routes match "/login" etc.
+  if (BASE && clean.startsWith(BASE)) clean = clean.slice(BASE.length);
   return clean || "/";
 }
 
@@ -62,7 +68,8 @@ export default function App() {
   function navigate(path) {
     const next = normalisePath(path);
     if (next !== pathname) {
-      window.history.pushState({}, "", next);
+      // Write the real URL with the deploy base prefix ("" in dev).
+      window.history.pushState({}, "", BASE + next);
       setPathname(next);
     }
     setMobileOpen(false);
