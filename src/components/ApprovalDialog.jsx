@@ -1,0 +1,162 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { WORKFLOWS, currentStage, nextStages, addActivity } from "../utils/workflows";
+
+
+const WORKFLOW_KEY = "approval";
+
+// Badge colour per approval stage.
+function badgeClass(status) {
+  switch (String(status ?? "").toLowerCase()) {
+    case "approved":          return "bg-emerald-50 text-emerald-700 ring-emerald-200";
+    case "pending":           return "bg-amber-50 text-amber-700 ring-amber-200";
+    case "sent for approval": return "bg-blue-50 text-blue-700 ring-blue-200";
+    case "changes requested": return "bg-orange-50 text-orange-700 ring-orange-200";
+    case "rejected":          return "bg-rose-50 text-rose-700 ring-rose-200";
+    case "dropped":           return "bg-slate-100 text-slate-600 ring-slate-200";
+    default:                  return "bg-slate-100 text-slate-500 ring-slate-200";
+  }
+}
+
+const timestampLabel = (value) => {
+  if (!value) return "—";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime())
+    ? value
+    : d.toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+};
+
+export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_KEY, onClose, onAddActivity }) {
+  const roles = user?.roles ?? user?.role ?? [];
+  const history = campaign?.[WORKFLOWS[workflowKey].historyKey] ?? [];
+  const stage = campaign ? currentStage(campaign, workflowKey) : null;
+
+  // Stages this user's role(s) may set from the current stage.
+  const options = useMemo(
+    () => (campaign ? nextStages(campaign, workflowKey, roles) : []),
+    [campaign, workflowKey, roles]
+  );
+
+  const [status, setStatus] = useState("");
+  const [comment, setComment] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => { setStatus(options[0] ?? ""); }, [options]);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose?.(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  if (!campaign) return null;
+
+  function submit(e) {
+    e.preventDefault();
+    setError("");
+    try {
+      const updates = addActivity(campaign, workflowKey, { to: status, comment, user: user?.name || "User", roles });
+      onAddActivity?.(updates);
+      setComment("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add activity.");
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/50 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Approval history · ${campaign.influencer_name || "Influencer"}`}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose?.(); }}
+    >
+      <div className="flex max-h-[88dvh] w-[min(640px,100%)] flex-col overflow-hidden rounded-[15px] border border-slate-200 bg-white shadow-[0_24px_80px_rgba(12,22,45,0.25)]">
+        <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+          <div>
+            <h2 className="m-0 text-[15px] font-extrabold text-slate-800">Approval history · {campaign.influencer_name || "Influencer"}</h2>
+            <p className="mt-1.5 flex items-center gap-1.5 text-[10px] text-slate-500">
+              Current stage:
+              <span className={`inline-block rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${badgeClass(stage)}`}>{stage}</span>
+            </p>
+          </div>
+          <button type="button" aria-label="Close dialog" className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-lg text-slate-500 hover:bg-slate-200" onClick={onClose}>×</button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-5 py-4">
+          {/* History */}
+          <section className="mb-5">
+            <h3 className="m-0 mb-2 text-[12px] font-bold text-slate-700">Approval activity</h3>
+            <div className="max-h-[260px] overflow-auto rounded-lg border border-slate-200">
+              <table className="w-full min-w-[460px] border-collapse text-left text-[10.5px]">
+                <thead>
+                  <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-wide text-slate-500">
+                    <th className="px-3 py-2.5">User</th>
+                    <th className="px-3 py-2.5">Comment</th>
+                    <th className="px-3 py-2.5">Approval status</th>
+                    <th className="px-3 py-2.5">Created at</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.length === 0 ? (
+                    <tr><td colSpan={4} className="px-3 py-4 text-center text-slate-400">No activity yet.</td></tr>
+                  ) : history.map((h, i) => (
+                    <tr key={i} className="border-t border-slate-100 align-top text-slate-600">
+                      <td className="px-3 py-2.5">{h.user || "—"}</td>
+                      <td className="max-w-[220px] whitespace-normal px-3 py-2.5">{h.comment || "—"}</td>
+                      <td className="px-3 py-2.5">
+                        <span className={`inline-block rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${badgeClass(h.status)}`}>{h.status || "—"}</span>
+                      </td>
+                      <td className="px-3 py-2.5">{timestampLabel(h.created_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* Add activity */}
+          <form onSubmit={submit}>
+            <h3 className="m-0 mb-2 text-[12px] font-bold text-slate-700">Add approval activity</h3>
+            {options.length === 0 ? (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-[11px] text-slate-500">
+                No approval actions available for your role at this stage.
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-[10px] font-bold text-slate-600">User</span>
+                    <input readOnly value={user?.name || "User"} className="h-[38px] rounded-lg border border-slate-200 bg-slate-50 px-3 text-[11px] text-slate-500" />
+                  </label>
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-[10px] font-bold text-slate-600">Approval status</span>
+                    <select value={status} onChange={(e) => setStatus(e.target.value)} className="h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10">
+                      {options.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <label className="mt-3 flex flex-col gap-1.5">
+                  <span className="text-[10px] font-bold text-slate-600">Comment <span className="text-rose-500">*</span></span>
+                  <textarea
+                    value={comment}
+                    onChange={(e) => { setComment(e.target.value); setError(""); }}
+                    rows={3}
+                    required
+                    placeholder="Add a comment for this activity"
+                    className="w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
+                  />
+                </label>
+                {error && <div className="mt-1.5 text-[10px] font-semibold text-rose-600" role="alert">{error}</div>}
+              </>
+            )}
+            <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button type="button" className="h-[36px] rounded-lg border border-slate-200 bg-white px-4 text-[10px] font-bold text-slate-600 hover:bg-slate-50" onClick={onClose}>Done</button>
+              {options.length > 0 && (
+                <button type="submit" className="h-[36px] rounded-lg border border-brand-600 bg-brand-600 px-4 text-[10px] font-bold text-white hover:brightness-95">Add activity</button>
+              )}
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}

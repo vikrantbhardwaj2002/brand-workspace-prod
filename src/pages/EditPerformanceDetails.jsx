@@ -1,0 +1,622 @@
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  getCampaigns,
+  getCurrentUser,
+  updateCampaign,
+} from "../utils/api";
+import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
+import { STATUS_DIALOG_CONFIG } from "../utils/workflows";
+
+const MONTHS = [
+  ["01", "January"], ["02", "February"], ["03", "March"], ["04", "April"],
+  ["05", "May"], ["06", "June"], ["07", "July"], ["08", "August"],
+  ["09", "September"], ["10", "October"], ["11", "November"], ["12", "December"],
+];
+
+const DIALOG_CONFIG = STATUS_DIALOG_CONFIG;
+
+const campaignId = (campaign, index) =>
+  String(campaign.id ?? index);
+
+const displayDate = (value) => {
+  if (!value) return "—";
+  const date = new Date(`${value}T00:00:00`);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
+};
+
+const yearOf = (campaign) => String(campaign.live_date ?? "").slice(0, 4);
+const monthOf = (campaign) => String(campaign.live_date ?? "").slice(5, 7);
+
+function ensureHistories(campaign) {
+  const editorHistory = Array.isArray(campaign.editor_status_history)
+    ? campaign.editor_status_history
+    : [{
+        user: campaign.created_by || "System import",
+        comment: "",
+        status: campaign.editor_status || "Pending",
+        created_at: campaign.editor_assigned_date
+          ? `${campaign.editor_assigned_date}T09:00:00+05:30`
+          : (campaign.created_at || new Date().toISOString()),
+      }];
+
+  const perfHistory = Array.isArray(campaign.perf_team_history)
+    ? campaign.perf_team_history
+    : [{
+        user: campaign.created_by || "System import",
+        comment: "",
+        status: campaign.perf_team_status || "Pending",
+        per_live_date: campaign.per_live_date || "",
+        created_at: campaign.per_live_date
+          ? `${campaign.per_live_date}T09:00:00+05:30`
+          : (campaign.created_at || new Date().toISOString()),
+      }];
+
+  return {
+    ...campaign,
+    editor_status_history: editorHistory,
+    perf_team_history: perfHistory,
+  };
+}
+
+function statusBadgeClass(status) {
+  switch (String(status ?? "").toLowerCase()) {
+    case "live":
+    case "closed":
+    case "approved":
+    case "verified":
+      return "bg-emerald-50 text-emerald-700 ring-emerald-200";
+
+    case "wip":
+    case "tracking":
+      return "bg-sky-50 text-sky-700 ring-sky-200";
+
+    case "pending":
+    case "pending data":
+      return "bg-amber-50 text-amber-700 ring-amber-200";
+
+    case "sent for approval":
+      return "bg-violet-50 text-violet-700 ring-violet-200";
+
+    case "changes requested":
+      return "bg-orange-50 text-orange-700 ring-orange-200";
+
+    case "rejected":
+      return "bg-rose-50 text-rose-700 ring-rose-200";
+
+    case "dropped":
+      return "bg-slate-100 text-slate-600 ring-slate-200";
+
+    default:
+      return "bg-slate-100 text-slate-500 ring-slate-200";
+  }
+}
+
+export default function EditPerformanceDetails() {
+  const [campaigns, setCampaigns] = useState([]);
+
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [monthFilter, setMonthFilter] = useState("");
+  const [yearFilter, setYearFilter] = useState("");
+  const [nameFilter, setNameFilter] = useState("");
+
+  // NEW: Editor Assigned To filter
+  const [editorFilter, setEditorFilter] = useState("");
+
+
+  const [loading, setLoading] = useState(true);
+
+  const [error, setError] = useState("");
+
+  const [statusDialog, setStatusDialog] = useState(null);
+  const [currentUser, setCurrentUser] = useState(null);
+
+  const loadCampaigns = useCallback(async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      const [rows, me] = await Promise.all([
+        getCampaigns(),
+        getCurrentUser(),
+      ]);
+
+      setCampaigns(rows.map(ensureHistories));
+      setCurrentUser(me);
+    } catch (loadError) {
+      setError(
+        loadError instanceof Error
+          ? loadError.message
+          : "Campaign records could not be loaded."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadCampaigns();
+  }, [loadCampaigns]);
+
+  const categoryOptions = useMemo(
+    () =>
+      [...new Set(campaigns.map((c) => c.category).filter(Boolean))]
+        .sort((a, b) => String(a).localeCompare(String(b))),
+    [campaigns]
+  );
+
+  const yearOptions = useMemo(
+    () =>
+      [...new Set(campaigns.map(yearOf).filter(Boolean))]
+        .sort((a, b) => b.localeCompare(a)),
+    [campaigns]
+  );
+
+  // NEW: Automatically get unique editor names
+  const editorOptions = useMemo(
+    () =>
+      [...new Set(
+        campaigns
+          .map((c) => c.editor_assigned_to)
+          .filter((editor) => editor && String(editor).trim())
+      )].sort((a, b) =>
+        String(a).localeCompare(String(b))
+      ),
+    [campaigns]
+  );
+
+  const filteredCampaigns = useMemo(() => {
+    const term = nameFilter.trim().toLowerCase();
+
+    return campaigns
+      .map((campaign, index) => ({
+        campaign,
+        id: campaignId(campaign, index),
+        index,
+      }))
+      .filter(({ campaign }) => {
+        if (categoryFilter && campaign.category !== categoryFilter)
+          return false;
+
+        if (yearFilter && yearOf(campaign) !== yearFilter)
+          return false;
+
+        if (monthFilter && monthOf(campaign) !== monthFilter)
+          return false;
+
+        if (
+          term &&
+          !String(campaign.influencer_name ?? "")
+            .toLowerCase()
+            .includes(term)
+        )
+          return false;
+
+        // NEW: Filter by assigned editor
+        if (
+          editorFilter &&
+          campaign.editor_assigned_to !== editorFilter
+        )
+          return false;
+
+        return true;
+      });
+  }, [
+    campaigns,
+    categoryFilter,
+    monthFilter,
+    yearFilter,
+    nameFilter,
+    editorFilter,
+  ]);
+
+  const kpis = useMemo(() => {
+    let completed = 0;
+    let pending = 0;
+
+    for (const { campaign } of filteredCampaigns) {
+      const status = String(campaign.editor_status ?? "").toLowerCase();
+
+      if (status === "closed") completed += 1;
+
+      if (status === "pending" || status === "wip")
+        pending += 1;
+    }
+
+    return { completed, pending };
+  }, [filteredCampaigns]);
+
+  // NEW: Include editor filter in active filter check
+  const hasActiveFilters = Boolean(
+    categoryFilter ||
+    monthFilter ||
+    yearFilter ||
+    nameFilter.trim() ||
+    editorFilter
+  );
+
+  const dialogCampaign = useMemo(
+    () =>
+      statusDialog
+        ? campaigns.find(
+            (campaign, index) =>
+              campaignId(campaign, index) === statusDialog.id
+          ) || null
+        : null,
+    [campaigns, statusDialog]
+  );
+
+  function resetFilters() {
+    setCategoryFilter("");
+    setMonthFilter("");
+    setYearFilter("");
+    setNameFilter("");
+
+    // NEW: Reset editor filter
+    setEditorFilter("");
+  }
+
+  async function addStatusActivity(updates) {
+    if (!statusDialog) return;
+
+    const index = campaigns.findIndex(
+      (c, i) => campaignId(c, i) === statusDialog.id
+    );
+
+    if (index < 0) return;
+
+    const campaign = campaigns[index];
+
+    setCampaigns((current) =>
+      current.map((c, i) =>
+        i === index ? { ...c, ...updates } : c
+      )
+    );
+
+    try {
+      await updateCampaign(campaign.id ?? index, updates);
+    } catch (saveError) {
+      setError(
+        saveError instanceof Error
+          ? saveError.message
+          : "Status update could not be saved."
+      );
+    }
+  }
+
+  const selectClass =
+    "h-[38px] w-full rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10";
+
+  return (
+    <section className="mx-auto min-h-[calc(100vh-155px)] w-full max-w-[1400px] px-3.5 py-[22px] text-ink-800 sm:px-5 md:px-[3.5%] md:py-7 md:pb-[42px]">
+
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-slate-500">
+            Campaign analytics
+          </div>
+
+          <h1 className="mb-[7px] mt-2 text-[19px] font-bold tracking-[-0.35px] text-ink-800 md:text-[22px]">
+            Performance Details
+          </h1>
+
+          <p className="m-0 max-w-[720px] text-xs leading-relaxed text-slate-500">
+            Track editing progress and go-live readiness across influencer campaigns.
+          </p>
+        </div>
+
+        <span className="rounded-full border border-brand-100 bg-brand-50 px-[11px] py-2 text-[10px] font-bold tracking-wide text-brand-700">
+          EDITING &amp; GO-LIVE
+        </span>
+      </div>
+
+      {error && (
+        <div
+          className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] leading-relaxed text-rose-700"
+          role="alert"
+        >
+          {error}
+        </div>
+      )}
+
+      {/* Filters */}
+      <section className="mb-4 overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(31,49,57,0.035)]">
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-[14px] sm:px-5">
+          <div className="text-[13px] font-bold text-slate-700">
+            Filters
+          </div>
+
+          <div className="flex items-center gap-3">
+            <span className="text-[10px] text-slate-500">
+              {filteredCampaigns.length} record{filteredCampaigns.length === 1 ? "" : "s"}
+            </span>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="h-[30px] rounded-lg border border-slate-200 bg-white px-3 text-[10px] font-bold text-slate-600 hover:bg-slate-50"
+                onClick={resetFilters}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 p-4 sm:px-5 lg:grid-cols-4">
+
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[10px] font-bold text-slate-600">
+              Category
+            </span>
+
+            <select
+              className={selectClass}
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+            >
+              <option value="">All categories</option>
+
+              {categoryOptions.map((category) => (
+                <option key={category} value={category}>
+                  {category}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* NEW: Editor Assigned To filter */}
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[10px] font-bold text-slate-600">
+              Editor Assigned To
+            </span>
+
+            <select
+              className={selectClass}
+              value={editorFilter}
+              onChange={(e) => setEditorFilter(e.target.value)}
+            >
+              <option value="">All Editors</option>
+
+              {editorOptions.map((editor) => (
+                <option key={editor} value={editor}>
+                  {editor}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[10px] font-bold text-slate-600">
+              Month
+            </span>
+
+            <select
+              className={selectClass}
+              value={monthFilter}
+              onChange={(e) => setMonthFilter(e.target.value)}
+            >
+              <option value="">All months</option>
+
+              {MONTHS.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[10px] font-bold text-slate-600">
+              Year
+            </span>
+
+            <select
+              className={selectClass}
+              value={yearFilter}
+              onChange={(e) => setYearFilter(e.target.value)}
+            >
+              <option value="">All years</option>
+
+              {yearOptions.map((year) => (
+                <option key={year} value={year}>
+                  {year}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[10px] font-bold text-slate-600">
+              Influencer Name
+            </span>
+
+            <input
+              className={selectClass}
+              type="search"
+              value={nameFilter}
+              onChange={(e) => setNameFilter(e.target.value)}
+              placeholder="Search influencer…"
+              aria-label="Filter by influencer name"
+            />
+          </label>
+
+        </div>
+      </section>
+
+      {/* KPIs */}
+      <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+
+        <div className="rounded-[14px] border border-slate-200 bg-white p-4 shadow-[0_4px_18px_rgba(31,49,57,0.035)] sm:p-5">
+          <div className="flex items-center gap-2">
+            <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+            <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500">
+              Completed editing
+            </span>
+          </div>
+
+          <div className="mt-2 text-[28px] font-extrabold leading-none text-slate-800 tabular-nums">
+            {loading ? "—" : kpis.completed}
+          </div>
+
+          <div className="mt-1.5 text-[10px] text-slate-400">
+            Videos with editor status “Closed”
+          </div>
+        </div>
+
+        <div className="rounded-[14px] border border-slate-200 bg-white p-4 shadow-[0_4px_18px_rgba(31,49,57,0.035)] sm:p-5">
+          <div className="flex items-center gap-2">
+            <span className="inline-block h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
+            <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500">
+              Pending to go live
+            </span>
+          </div>
+
+          <div className="mt-2 text-[28px] font-extrabold leading-none text-slate-800 tabular-nums">
+            {loading ? "—" : kpis.pending}
+          </div>
+
+          <div className="mt-1.5 text-[10px] text-slate-400">
+            Videos with editor status “Pending” or “WIP”
+          </div>
+        </div>
+
+      </div>
+
+      {/* Campaign Table */}
+      <section className="overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(31,49,57,0.035)]">
+
+        {loading ? (
+          <div className="px-5 py-6 text-center text-[11px] text-slate-500">
+            Loading influencer campaigns…
+          </div>
+        ) : filteredCampaigns.length === 0 ? (
+          <div className="px-5 py-6 text-center text-[11px] text-slate-500">
+            No campaigns match the selected filters.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[1080px] border-collapse whitespace-nowrap text-left text-[11px]">
+              <thead>
+                <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-[0.045em] text-slate-500">
+                  <th className="px-4 py-3">ID</th>
+                  <th className="px-4 py-3">Influencer Name</th>
+                  <th className="px-4 py-3">Editor Assigned To</th>
+                  <th className="px-4 py-3">Editor Assigned To Remarks</th>
+                  <th className="px-4 py-3">Editor Assigned Date</th>
+                  <th className="px-4 py-3">Category</th>
+                  <th className="px-4 py-3">Content Type</th>
+                  <th className="px-4 py-3">Editor Status</th>
+                  <th className="px-4 py-3">Editor Output</th>
+                  <th className="px-4 py-3">Perf Team Status</th>
+                  <th className="px-4 py-3">Per Live Date</th>
+                  <th className="px-4 py-3">Ad Rights Days</th>
+                </tr>
+              </thead>
+
+              <tbody className="text-center">
+                {filteredCampaigns.map(({ campaign, id }) => (
+                  <tr
+                    className="border-t border-slate-100 text-slate-600 transition hover:bg-slate-50"
+                    key={id}
+                  >
+                    <td className="px-4 py-3">
+                      {campaign.inf_uid || "—"}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="font-bold text-slate-700">
+                        {campaign.influencer_name || "Unnamed influencer"}
+                      </span>
+                    </td>
+
+                    <td className="px-4 py-3">
+                      {campaign.editor_assigned_to || "—"}
+                    </td>
+                    <td className="px-4 py-3">
+                      {campaign.editor_assigned_to_remarks || "—"}
+                    </td>
+
+                    <td className="px-4 py-3">
+                      {displayDate(campaign.editor_assigned_date)}
+                    </td>
+                    
+
+                    <td className="px-4 py-3">
+                      {campaign.category || "—"}
+                    </td>
+
+                    <td className="px-4 py-3">
+                      {campaign.content_type || "—"}
+                    </td>
+
+                    <td className="px-4 py-3">
+                      <button
+                        type="button"
+                        onClick={() => setStatusDialog({ type: "editor", id })}
+                        className={`inline-block rounded-md px-2 py-1 text-[9px] font-bold ring-1 ring-inset transition hover:ring-2 ${statusBadgeClass(campaign.editor_status)}`}
+                        title="Update editor status"
+                      >
+                        {campaign.editor_status || "—"}
+                      </button>
+                    </td>
+
+                    <td className="px-4 py-3">
+                      {campaign.editor_output_url ? (
+                        <a
+                          className="font-bold text-brand-600 underline-offset-2 hover:underline"
+                          href={campaign.editor_output_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Click here
+                        </a>
+                      ) : "—"}
+                    </td>
+
+                    <td className="px-4 py-3">
+                      <button
+                        type="button"
+                        onClick={() => setStatusDialog({ type: "perf", id })}
+                        className={`inline-block rounded-md px-2 py-1 text-[9px] font-bold ring-1 ring-inset transition hover:ring-2 ${statusBadgeClass(campaign.perf_team_status)}`}
+                        title="Update performance team status"
+                      >
+                        {campaign.perf_team_status || "—"}
+                      </button>
+                    </td>
+
+                    <td className="px-4 py-3">
+                      {displayDate(campaign.per_live_date)}
+                    </td>
+                    <td className="px-4 py-3">
+                      {campaign.ad_rights_days ?? "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Status Activity Dialog */}
+      {statusDialog && dialogCampaign && (
+        <EditorStatusActivityDialog
+          campaign={dialogCampaign}
+          config={DIALOG_CONFIG[statusDialog.type]}
+          workflowKey={statusDialog.type}
+          user={currentUser}
+          onClose={() => setStatusDialog(null)}
+          onAdd={addStatusActivity}
+        />
+      )}
+
+    </section>
+  );
+}

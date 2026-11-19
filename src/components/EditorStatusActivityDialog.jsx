@@ -1,0 +1,390 @@
+
+import React, { useEffect, useMemo, useState } from "react";
+import { currentStage, nextStages, addActivity } from "../utils/workflows";
+
+const displayDate = (value) => {
+  if (!value) return "—";
+  const date = new Date(`${value}T00:00:00`);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
+};
+
+const timestampLabel = (value) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+};
+
+function statusBadgeClass(status) {
+  switch (String(status ?? "").toLowerCase()) {
+    case "live":
+    case "closed":
+    case "approved":
+    case "verified":
+      return "bg-emerald-50 text-emerald-700 ring-emerald-200";
+    case "wip":
+    case "tracking":
+      return "bg-sky-50 text-sky-700 ring-sky-200";
+    case "pending":
+    case "pending data":
+      return "bg-amber-50 text-amber-700 ring-amber-200";
+    case "sent for approval":
+      return "bg-violet-50 text-violet-700 ring-violet-200";
+    case "changes requested":
+      return "bg-orange-50 text-orange-700 ring-orange-200";
+    case "rejected":
+      return "bg-rose-50 text-rose-700 ring-rose-200";
+    case "dropped":
+      return "bg-slate-100 text-slate-600 ring-slate-200";
+    default:
+      return "bg-slate-100 text-slate-500 ring-slate-200";
+  }
+}
+
+export default function EditorStatusActivityDialog({
+  campaign,
+  config,
+  workflowKey,
+  user,
+  onClose,
+  onAdd,
+}) {
+  const roles = user?.roles ?? user?.role ?? [];
+  const userName = user?.name || "Workspace User";
+  const history = campaign[config.historyKey] || [];
+  const stage = currentStage(campaign, workflowKey);
+
+  const isPerfTeam = workflowKey === "perf";
+
+  const options = useMemo(
+    () => nextStages(campaign, workflowKey, roles),
+    [campaign, workflowKey, roles]
+  );
+
+  const [status, setStatus] = useState(options[0] ?? "");
+  const [date, setDate] = useState(
+    config.hasDate ? campaign[config.dateKey] || "" : ""
+  );
+  const [outputUrl, setOutputUrl] = useState(
+    config.urlKey ? campaign[config.urlKey] || "" : ""
+  );
+  const [adsName, setAdsName] = useState(campaign.ads_name || "");
+  const [comment, setComment] = useState("");
+  const [error, setError] = useState("");
+
+  const showUrlField = Boolean(config.urlKey);
+
+  useEffect(() => {
+    setStatus(options[0] ?? "");
+  }, [options]);
+
+  useEffect(() => {
+    setAdsName(campaign.ads_name || "");
+  }, [campaign.ads_name]);
+
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    setError("");
+
+    const extra = {};
+
+    if (config.hasDate) {
+      extra[config.dateKey] = date;
+    }
+
+    if (showUrlField) {
+      extra[config.urlKey] = outputUrl.trim();
+    }
+
+    // Save Ads Name only for the Performance team workflow.
+    if (isPerfTeam) {
+      extra.ads_name = adsName.trim();
+    }
+
+    try {
+      const updates = addActivity(campaign, workflowKey, {
+        to: status,
+        comment,
+        user: userName,
+        roles,
+        ...extra,
+      });
+
+      onAdd(updates);
+      setComment("");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not add activity."
+      );
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/50 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${config.title} · ${
+        campaign.influencer_name || "Influencer"
+      }`}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="flex max-h-[88dvh] w-[min(640px,100%)] flex-col overflow-hidden rounded-[15px] border border-slate-200 bg-white shadow-[0_24px_80px_rgba(12,22,45,0.25)]">
+        <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+          <div>
+            <h2 className="m-0 text-[15px] font-extrabold text-slate-800">
+              {config.title} · {campaign.influencer_name || "Influencer"}
+            </h2>
+
+            <p className="mt-1.5 flex items-center gap-1.5 text-[10px] text-slate-500">
+              {config.subtitle} · Current stage:
+              <span
+                className={`inline-block rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${statusBadgeClass(
+                  stage
+                )}`}
+              >
+                {stage}
+              </span>
+            </p>
+          </div>
+
+          <button
+            type="button"
+            aria-label="Close dialog"
+            className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-lg text-slate-500 hover:bg-slate-200"
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-5 py-4">
+          <section className="mb-5">
+            <h3 className="m-0 mb-2 text-[12px] font-bold text-slate-700">
+              {config.subtitle}
+            </h3>
+
+            <div className="max-h-[260px] overflow-auto rounded-lg border border-slate-200">
+              <table className="w-full min-w-[460px] border-collapse text-left text-[10.5px]">
+                <thead>
+                  <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-wide text-slate-500">
+                    <th className="px-3 py-2.5">User</th>
+                    <th className="px-3 py-2.5">Comment</th>
+                    <th className="px-3 py-2.5">{config.statusLabel}</th>
+                    {config.hasDate && (
+                      <th className="px-3 py-2.5">{config.dateLabel}</th>
+                    )}
+                    <th className="px-3 py-2.5">Created at</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {history.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={config.hasDate ? 5 : 4}
+                        className="px-3 py-4 text-center text-slate-400"
+                      >
+                        No activity yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    history.map((entry, i) => (
+                      <tr
+                        className="border-t border-slate-100 align-top text-slate-600"
+                        key={i}
+                      >
+                        <td className="px-3 py-2.5">
+                          {entry.user || "—"}
+                        </td>
+                        <td className="max-w-[220px] whitespace-normal px-3 py-2.5">
+                          {entry.comment || "—"}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span
+                            className={`inline-block rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${statusBadgeClass(
+                              entry.status
+                            )}`}
+                          >
+                            {entry.status || "—"}
+                          </span>
+                        </td>
+                        {config.hasDate && (
+                          <td className="px-3 py-2.5">
+                            {displayDate(entry.per_live_date)}
+                          </td>
+                        )}
+                        <td className="px-3 py-2.5">
+                          {timestampLabel(entry.created_at)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <form onSubmit={handleSubmit}>
+            <h3 className="m-0 mb-2 text-[12px] font-bold text-slate-700">
+              Add activity
+            </h3>
+
+            {options.length === 0 ? (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-[11px] text-slate-500">
+                No actions available for your role at this stage.
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-[10px] font-bold text-slate-600">
+                      User
+                    </span>
+                    <input
+                      readOnly
+                      value={userName}
+                      className="h-[38px] rounded-lg border border-slate-200 bg-slate-50 px-3 text-[11px] text-slate-500"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-[10px] font-bold text-slate-600">
+                      {config.statusLabel}
+                    </span>
+                    <select
+                      value={status}
+                      onChange={(e) => setStatus(e.target.value)}
+                      className="h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
+                    >
+                      {options.map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {isPerfTeam && (
+                    <label className="flex flex-col gap-1.5 sm:col-span-2">
+                      <span className="text-[10px] font-bold text-slate-600">
+                        Ads Name
+                      </span>
+                      <input
+                        type="text"
+                        value={adsName}
+                        onChange={(e) => setAdsName(e.target.value)}
+                        placeholder="Enter ads name"
+                        className="h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
+                      />
+                    </label>
+                  )}
+
+                  {config.hasDate && (
+                    <label className="flex flex-col gap-1.5">
+                      <span className="text-[10px] font-bold text-slate-600">
+                        {config.dateLabel}
+                      </span>
+                      <input
+                        type="date"
+                        value={date}
+                        onChange={(e) => setDate(e.target.value)}
+                        className="h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
+                      />
+                    </label>
+                  )}
+
+                  {showUrlField && (
+                    <label className="flex flex-col gap-1.5 sm:col-span-2">
+                      <span className="text-[10px] font-bold text-slate-600">
+                        {config.urlLabel}
+                      </span>
+                      <input
+                        type="url"
+                        value={outputUrl}
+                        onChange={(e) => setOutputUrl(e.target.value)}
+                        placeholder="https://…"
+                        className="h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
+                      />
+                    </label>
+                  )}
+                </div>
+
+                <label className="mt-3 flex flex-col gap-1.5">
+                  <span className="text-[10px] font-bold text-slate-600">
+                    Comment <span className="text-rose-500">*</span>
+                  </span>
+                  <textarea
+                    value={comment}
+                    onChange={(e) => {
+                      setComment(e.target.value);
+                      setError("");
+                    }}
+                    required
+                    rows={3}
+                    placeholder="Add a comment for this activity"
+                    className="w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
+                  />
+                </label>
+
+                {error && (
+                  <div
+                    className="mt-1.5 text-[10px] font-semibold text-rose-600"
+                    role="alert"
+                  >
+                    {error}
+                  </div>
+                )}
+              </>
+            )}
+
+            <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                className="h-[36px] rounded-lg border border-slate-200 bg-white px-4 text-[10px] font-bold text-slate-600 hover:bg-slate-50"
+                onClick={onClose}
+              >
+                Done
+              </button>
+
+              {options.length > 0 && (
+                <button
+                  type="submit"
+                  className="h-[36px] rounded-lg border border-brand-600 bg-brand-600 px-4 text-[10px] font-bold text-white hover:brightness-95"
+                >
+                  Add activity
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
