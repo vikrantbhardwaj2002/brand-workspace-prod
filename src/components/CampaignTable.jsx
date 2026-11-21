@@ -29,7 +29,8 @@ button:focus-visible,a:focus-visible{outline:3px solid rgba(71,85,105,.2);outlin
 .campaignTable-component .result-count{font-size:11px;color:#6b7280}
 .campaignTable-component .table-wrap{overflow:auto;max-height:570px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y}
 .campaignTable-component .data-table{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;font-size:10.5px}
-.campaignTable-component .data-table th{position:sticky;top:0;background:#e8eef5;color:#374151;font-size:9px;text-transform:uppercase;letter-spacing:.32px;text-align:left;padding:12px;white-space:nowrap;z-index:2;border-top:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb}
+.campaignTable-component .data-table th{position:sticky;top:0;background:#e8eef5;color:#374151;font-size:9px;text-transform:uppercase;letter-spacing:.32px;text-align:left;padding:12px;white-space:normal;vertical-align:top;z-index:2;border-top:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb}
+.campaignTable-component .data-table th .th-label{display:inline-block;white-space:normal;overflow-wrap:break-word;word-break:break-word;max-width:96px;line-height:1.25}
 .campaignTable-component .data-table td{padding:12px;border-bottom:1px solid #edf0f2;white-space:nowrap;color:#374151;font-variant-numeric:tabular-nums;background:#fff}
 .campaignTable-component .data-table tbody tr:hover td{background:#f9fafb}
 
@@ -118,10 +119,15 @@ button:focus-visible,a:focus-visible{outline:3px solid rgba(71,85,105,.2);outlin
   text-align: center;
 }
 
-/* Center influencer name and profile details too */
+/* Left-align ID and Influencer Name columns (headers + values) */
+.campaignTable-component .data-table th:first-child,
+.campaignTable-component .data-table td:first-child,
+.campaignTable-component .data-table th:nth-child(2),
+.campaignTable-component .data-table td:nth-child(2),
+.campaignTable-component .id-edit-trigger,
 .campaignTable-component .person-link,
 .campaignTable-component .handle {
-  text-align: center;
+  text-align: left;
 }
 
 @media(max-width:760px){

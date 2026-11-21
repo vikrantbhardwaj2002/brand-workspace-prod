@@ -179,7 +179,7 @@ function renderCampaigns(rows){
  const visibleCols=[...new Set(['inf_uid','influencer_name',...getFixedIds(),...entries.map(x=>x.id)])];
  const catalog=[...getFixedColumns(),...getBaseCatalog(),...entries.filter(x=>x.kind==='metric').map(m=>({id:m.id,label:m.label}))];
  const columnLabel=id=>id==='inf_uid'?'ID':id==='influencer_name'?'Influencer Name':(catalog.find(c=>c.id===id)?.label||id);
- $('campaignHead').innerHTML='<tr>'+visibleCols.map(id=>'<th>'+escapeHtml(columnLabel(id))+'</th>').join('')+'</tr>';
+ $('campaignHead').innerHTML='<tr>'+visibleCols.map(id=>'<th><span class="th-label">'+escapeHtml(columnLabel(id))+'</span></th>').join('')+'</tr>';
  $('campaignRows').innerHTML=rows.map(c=>{const i=campaigns.indexOf(c);return '<tr>'+visibleCols.map(id=>'<td>'+renderCell(id,c,i)+'</td>').join('')+'</tr>';}).join('');
  $('emptyState').hidden=rows.length!==0;
  $('tableCount').textContent='Showing '+rows.length+' campaigns';

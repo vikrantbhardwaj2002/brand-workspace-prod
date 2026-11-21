@@ -8,7 +8,7 @@ const styles = String.raw`
 .category-performance-component .cp-result-count{font-size:11px;color:#6b7280}
 .category-performance-component .cp-table-wrap{overflow:auto;max-height:570px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .category-performance-component .cp-table{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;font-size:10.5px}
-.category-performance-component .cp-table th{position:sticky;top:0;background:#dceaf5;color:#374151;font-size:9px;text-transform:uppercase;letter-spacing:.32px;text-align:left;padding:12px;white-space:nowrap;z-index:2;border-top:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb}
+.category-performance-component .cp-table th{position:sticky;top:0;background:#dceaf5;color:#374151;font-size:9px;text-transform:uppercase;letter-spacing:.32px;text-align:left;padding:12px;white-space:normal;vertical-align:top;z-index:2;border-top:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb}
 .category-performance-component .cp-table td{padding:12px;border-bottom:1px solid #edf0f2;white-space:nowrap;color:#374151;font-variant-numeric:tabular-nums;background:#fff}
 .category-performance-component .cp-table tbody tr:hover td{background:#f9fafb}
 .category-performance-component .cp-table th:first-child,.category-performance-component .cp-table td:first-child{position:sticky;left:0;z-index:3;background:#fff;box-shadow:2px 0 4px rgba(15,23,42,.04)}

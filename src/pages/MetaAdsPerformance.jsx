@@ -213,7 +213,7 @@ export default function MetaAdsPerformance() {
           <div className="px-5 py-6 text-center text-[11px] text-slate-500">No records match the selected filters.</div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1400px] border-collapse whitespace-nowrap text-left text-[11px]">
+            <table className="w-full min-w-[1400px] border-collapse whitespace-nowrap text-left text-[11px] [&_thead_th]:whitespace-normal [&_thead_th]:align-top [&_thead_th]:break-words">
               <thead>
                 <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-[0.045em] text-slate-500">
                   {COLUMNS.map((column) => (

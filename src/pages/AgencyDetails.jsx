@@ -169,7 +169,7 @@ export default function AgencyDetails() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1100px] border-collapse whitespace-nowrap text-left text-[11px]">
+            <table className="w-full min-w-[1100px] border-collapse whitespace-nowrap text-left text-[11px] [&_thead_th]:whitespace-normal [&_thead_th]:align-top [&_thead_th]:break-words">
               <thead>
                 <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-[0.045em] text-slate-500">
                   <th className="px-4 py-3.5">Agency Name</th>

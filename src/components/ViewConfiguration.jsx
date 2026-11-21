@@ -27,6 +27,7 @@ const FIELDS = [
   { id: "content_type", label: "Content type" },
   { id: "follower_count", label: "Follower count" },
   { id: "coupon_code", label: "Coupon code" },
+  { id: "coupons_applied", label: "Coupons applied", numeric: true },
   { id: "coupons_redeemed", label: "Coupons redeemed", numeric: true },
   { id: "profile_url", label: "Profile URL" },
   { id: "video_link", label: "Video link" },
