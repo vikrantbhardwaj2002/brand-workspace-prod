@@ -98,7 +98,7 @@ function statusBadgeClass(status) {
   }
 }
 
-export default function EditPerformanceDetails() {
+export default function EditingGoLive() {
   const [campaigns, setCampaigns] = useState([]);
 
   const [categoryFilter, setCategoryFilter] = useState("");
@@ -303,7 +303,7 @@ export default function EditPerformanceDetails() {
           </div>
 
           <h1 className="mb-[7px] mt-2 text-[19px] font-bold tracking-[-0.35px] text-ink-800 md:text-[22px]">
-            Performance Details
+            Editing &amp; Go-Live
           </h1>
 
           <p className="m-0 max-w-[720px] text-xs leading-relaxed text-slate-500">

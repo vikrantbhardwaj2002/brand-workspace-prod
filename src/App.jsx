@@ -4,7 +4,7 @@ import Sidebar from "./components/Sidebar";
 import Footer from "./components/Footer";
 import Home from "./pages/Home";
 import AddInfluencerCampaign from "./pages/AddInfluencerCampaign";
-import EditPerformanceDetails from "./pages/EditPerformanceDetails";
+import EditingGoLive from "./pages/EditingGoLive";
 import MetaAdsPerformance from "./pages/MetaAdsPerformance";
 import BlankPage from "./pages/BlankPage";
 import AgencyDetails from "./pages/AgencyDetails";
@@ -16,7 +16,7 @@ const routeTitles = {
   "/": "Home",
   "/home": "Home",
   "/add-influencer-campaign": "Add Campaign",
-  "/edit-performance-details": "Performance",
+  "/editing-go-live": "Editing & Go-Live",
   "/meta-ads-performance": "Meta Ads Performance",
   "/agency-details": "Agency Details",
   "/login": "Sign in",
@@ -26,12 +26,16 @@ const routeTitles = {
 // build. Trailing slash removed so we can prefix/strip it cleanly.
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 
+const LEGACY_PATHS = { "/edit-performance-details": "/editing-go-live" };
+
 function normalisePath(path) {
   if (!path) return "/";
   let clean = path.split("?")[0].replace(/\/+$/, "");
   // Strip the deploy base (e.g. "/brand-workspace") so routes match "/login" etc.
   if (BASE && clean.startsWith(BASE)) clean = clean.slice(BASE.length);
-  return clean || "/";
+  clean = clean || "/";
+  // Old URLs that were renamed — keep bookmarks and shared links working.
+  return LEGACY_PATHS[clean] || clean;
 }
 
 function readCollapsedPreference() {
@@ -96,7 +100,7 @@ export default function App() {
   let page = <BlankPage />;
   if (pathname === "/" || pathname === "/home") page = <Home />;
   else if (pathname === "/add-influencer-campaign") page = <AddInfluencerCampaign onNavigate={navigate} />;
-  else if (pathname === "/edit-performance-details") page = <EditPerformanceDetails />;
+  else if (pathname === "/editing-go-live") page = <EditingGoLive />;
   else if (pathname === "/meta-ads-performance") page = <MetaAdsPerformance />;
   else if (pathname === "/agency-details") page = <AgencyDetails />;
 

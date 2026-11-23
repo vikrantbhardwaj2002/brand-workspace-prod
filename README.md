@@ -26,7 +26,7 @@ npm test
 ## Pages
 - `/` — Home dashboard
 - `/add-influencer-campaign` — Add Influencer Campaign Details
-- `/edit-performance-details` — Performance
+- `/editing-go-live` — Editing & Go-Live
 - `/agency-details` — Agency Details (add/edit agency contacts with system-generated audit fields)
 - Any other path renders a blank page inside the application shell.
 
@@ -46,7 +46,7 @@ npm test
 
 ## Prototype behaviour
 - Home loads campaigns, field groups and saved views through `utils/api.js`.
-- Add Campaign and Edit Performance Details use the same in-memory dummy API store.
+- Add Campaign and Editing & Go-Live use the same in-memory dummy API store.
 - Campaign edit and approval history actions update the shared campaign store.
 - View configuration persists through the API abstraction and browser storage in this prototype.
 - Formula validation is performed in the frontend for the supported arithmetic expression syntax.

@@ -2,7 +2,7 @@ import React from "react";
 
 const navItems = [
   { path: "/", label: "Home", icon: "⌂" },
-  { path: "/edit-performance-details", label: "Performance", icon: "↗" },
+  { path: "/editing-go-live", label: "Editing & Go-Live", icon: "↗" },
   { path: "/meta-ads-performance", label: "Meta Ads Performance", icon: "◎" },
   { path: "/add-influencer-campaign", label: "Add Campaign", icon: "+" },
   { path: "/agency-details", label: "Agencies", icon: "▤" },

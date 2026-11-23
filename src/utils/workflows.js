@@ -92,7 +92,7 @@ export function addActivity(c, key, { to, comment, user, roles, role, ...extra }
 }
 
 // UI config for the status-activity dialog (labels + which optional fields to show).
-// Shared single source — used by EditPerformanceDetails and Home.
+// Shared single source — used by EditingGoLive and Home.
 export const STATUS_DIALOG_CONFIG = {
   editor: {
     title: "Editor status",
