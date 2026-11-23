@@ -503,21 +503,21 @@ export default function EditPerformanceDetails() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1080px] border-collapse whitespace-nowrap text-left text-[11px] [&_thead_th]:whitespace-normal [&_thead_th]:align-top [&_thead_th]:break-words">
+            <table className="w-max min-w-full border-collapse whitespace-nowrap text-center text-[11px] [&_thead_th]:whitespace-normal [&_thead_th]:align-middle [&_thead_th]:break-normal [&_thead_th]:min-w-[96px] [&_thead_th]:leading-[1.35]">
               <thead>
-                <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-[0.045em] text-slate-500">
-                  <th className="px-4 py-3">ID</th>
-                  <th className="px-4 py-3">Influencer Name</th>
-                  <th className="px-4 py-3">Editor Assigned To</th>
-                  <th className="px-4 py-3">Editor Assigned To Remarks</th>
-                  <th className="px-4 py-3">Editor Assigned Date</th>
-                  <th className="px-4 py-3">Category</th>
-                  <th className="px-4 py-3">Content Type</th>
-                  <th className="px-4 py-3">Editor Status</th>
-                  <th className="px-4 py-3">Editor Output</th>
-                  <th className="px-4 py-3">Perf Team Status</th>
-                  <th className="px-4 py-3">Per Live Date</th>
-                  <th className="px-4 py-3">Ad Rights Days</th>
+                <tr className="bg-[#e8eef5] text-[9.5px] font-semibold uppercase tracking-[0.04em] text-[#374151]">
+                  <th className="px-4 py-2.5">ID</th>
+                  <th className="px-4 py-2.5">Influencer Name</th>
+                  <th className="px-4 py-2.5">Editor Assigned To</th>
+                  <th className="px-4 py-2.5">Editor Assigned To Remarks</th>
+                  <th className="px-4 py-2.5">Editor Assigned Date</th>
+                  <th className="px-4 py-2.5">Category</th>
+                  <th className="px-4 py-2.5">Content Type</th>
+                  <th className="px-4 py-2.5">Editor Status</th>
+                  <th className="px-4 py-2.5">Editor Output</th>
+                  <th className="px-4 py-2.5">Perf Team Status</th>
+                  <th className="px-4 py-2.5">Per Live Date</th>
+                  <th className="px-4 py-2.5">Ad Rights Days</th>
                 </tr>
               </thead>
 
