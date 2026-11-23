@@ -9,7 +9,7 @@ let campaignStore = clone(seedCampaigns);
 let agencyStore = clone(seedAgencies);
 let viewStore = [
   {
-    id: "Inf Perf",
+    id: "Inf Perf1",
     name: "Influencer Performance",
     isDefault: false,
     value: ["poc", { total_cost: "influencer_fee+agency_fee+other_cost" }, "views",{ CPV: "spends/views" }, {"total_engagement":"likes+comments+shares+reposts+saves"},{ CPE: "spends/(likes+comments+shares+reposts+saves)" }, "campaign_status", "approval_status","editor_assigned_to","per_live_date"],
