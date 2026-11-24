@@ -1,33 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createCampaign, getCurrentUser, getAgencies } from "../utils/api";
-
-export const CATEGORY_SERVICES = {
-  "Awarness": ["Others"],
-  "Beauty": [
-    "Korean Mani Pedi", "Korean Glow Facial", "Korean Body Polishing", "Korean Waxing ritual",
-    "Korean Body Spa", "Fuji Gel Wax", "Roll on waxing", "O3 Facial", "LED Facial", "Hair Spa",
-    "Berry Bomb Facial", "Mani-Pedi", "Korean Facial", "O3+ Facial", "Kumkumadi Facial",
-    "Body polishing", "Others", "O3+ Shine & Glow", "Deep tissue", "Waxing", "Mani cure/KGF",
-    "Korean Hydra Facial", "KGF", "KCU", "Salon", "Ice Cream Mani-Pedi", "Korean Waxing",
-    "Clean up", "Korean Hydra Body Polishing", "Beauty"
-  ],
-  "Female Spa": [
-    "Swedish Massage", "Deep Tissue spa", "Spa", "Potli spa", "swedish spa", "Others",
-    "Female Spa", "Korean spa ritual"
-  ],
-  "Korean Hydraglo Facial": ["Korean Hydraglo Facial", "Bust Enhacement", "HydraGlo Facial", "Others"],
-  "LHR": ["LHR", "Others"],
-  "Male Hydra": ["Male Hydra", "Others", "Korean Hydra Facial"],
-  "Male LHR": ["Male LHR", "Others"],
-  "Male Spa": [
-    "Deep Tissue Massage", "Cupping Therapy", "Others", "Korean Male body Spa", "Deep Tissue spa",
-    "Korean Body Spa", "Male Spa", "Male pedicure"
-  ],
-  "Others": ["Korea spa ritual", "Others"],
-  "P2C": ["P2C"],
-  "Tonning": ["Tonning"],
-  "Female Hydra": ["Female Hydra"]
-};
+import useServiceCatalog from "../hooks/useServiceCatalog";
+import { toastError, toastSuccess } from "../utils/toast";
 
 function getLocalDateValue() {
   const now = new Date();
@@ -50,7 +24,7 @@ const CAMPAIGN_FIELDS = [
     type: "select",
     options: ["Performance", "Awareness", "UGC", "Testimonial", "Ads Right", "Regional"],
   },
-  { key: "category", label: "Category", type: "select", options: Object.keys(CATEGORY_SERVICES) },
+  { key: "category", label: "Category", type: "select", options: [] },
   { key: "services", label: "Services", type: "select", options: [] },
   { key: "cohort", label: "Cohort", type: "text" },
   { key: "influencer_fee", label: "Influencer Fee", type: "number", min: 0, step: "any" },
@@ -109,10 +83,16 @@ const NUMERIC_FIELDS = new Set([
 
 const FIELD_CLASS = "h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 disabled:cursor-not-allowed disabled:bg-slate-50";
 
+// Pre-selected values for a new campaign (the user can still change them).
+const FIELD_DEFAULTS = {
+  platform: "Instagram",
+  gender: "Female",
+};
+
 function createEmptyValues(userName = "") {
   return Object.fromEntries(CAMPAIGN_FIELDS.map(({ key }) => [
     key,
-    key === "poc" ? userName : key === "date" ? getLocalDateValue() : "",
+    key === "poc" ? userName : key === "date" ? getLocalDateValue() : FIELD_DEFAULTS[key] ?? "",
   ]));
 }
 
@@ -289,8 +269,8 @@ export default function AddInfluencerCampaign({ onNavigate }) {
   const [loadingAgencies, setLoadingAgencies] = useState(true);
   const [agencyLoadError, setAgencyLoadError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const [error, setError] = useState(""); // form checks only; API results are shown as toasts
+  const serviceCatalog = useServiceCatalog();
 
   useEffect(() => {
     let active = true;
@@ -338,7 +318,6 @@ export default function AddInfluencerCampaign({ onNavigate }) {
       ...(key === "category" ? { services: "" } : {}),
     }));
     setError("");
-    setSuccess("");
   }
 
 
@@ -350,7 +329,7 @@ export default function AddInfluencerCampaign({ onNavigate }) {
         .filter((name) => name && name.toLowerCase() !== "direct")
     )),
   ];
-  const serviceOptions = values.category ? (CATEGORY_SERVICES[values.category] ?? []) : [];
+  const serviceOptions = values.category ? serviceCatalog.servicesFor(values.category) : [];
 
   function buildPayload() {
     const payload = {};
@@ -370,8 +349,8 @@ export default function AddInfluencerCampaign({ onNavigate }) {
 
   async function handleSubmit(event) {
     event.preventDefault();
+    if (saving) return;
     setError("");
-    setSuccess("");
 
     if (!String(values.influencer_name ?? "").trim()) {
       setError("Influencer Name is required.");
@@ -391,15 +370,15 @@ export default function AddInfluencerCampaign({ onNavigate }) {
       }
     }
 
-    setSaving(true);
+    setSaving(true); // locks every field until the API answers
     try {
       await createCampaign(buildPayload());
-      setSuccess("Campaign details saved successfully.");
-      setValues(createEmptyValues(currentUser.name));
+      toastSuccess("Campaign details saved successfully.");
+      setValues(createEmptyValues(currentUser.name)); // success → reset the form
       window.scrollTo({ top: 0, behavior: "smooth" });
       window.setTimeout(() => onNavigate?.("/"), 850);
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Unable to save campaign. Please try again.");
+      toastError(saveError, "Unable to save campaign. Please try again."); // failure → keep what was typed
     } finally {
       setSaving(false);
     }
@@ -419,9 +398,9 @@ export default function AddInfluencerCampaign({ onNavigate }) {
       </div>
 
       {error && <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] text-rose-700" role="alert">{error}</div>}
-      {success && <div className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-[11px] text-emerald-700" role="status">{success}</div>}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} aria-busy={saving}>
+       <fieldset className="form-lock space-y-4" disabled={saving}>
         {CAMPAIGN_SECTIONS.map((section) => (
           <section
             key={section.id}
@@ -451,7 +430,9 @@ export default function AddInfluencerCampaign({ onNavigate }) {
                     value={values[field.key]}
                     onChange={updateField}
                     dynamicOptions={
-                      field.key === "services"
+                      field.key === "category"
+                        ? serviceCatalog.categories
+                        : field.key === "services"
                         ? serviceOptions
                         : field.key === "agency_source"
                           ? agencyOptions
@@ -460,7 +441,9 @@ export default function AddInfluencerCampaign({ onNavigate }) {
                     disabled={field.key === "services" && !values.category}
                     helperText={
                       field.key === "category"
-                        ? "Select a category to load its services."
+                        ? serviceCatalog.loading
+                          ? "Loading categories…"
+                          : serviceCatalog.error || "Select a category to load its services."
                         : field.key === "services"
                           ? "Services depend on the selected category."
                           : field.key === "agency_source"
@@ -501,6 +484,7 @@ export default function AddInfluencerCampaign({ onNavigate }) {
             </button>
           </div>
         </div>
+       </fieldset>
       </form>
     </section>
   );

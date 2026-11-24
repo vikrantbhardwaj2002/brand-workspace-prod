@@ -6,6 +6,7 @@ const navItems = [
   { path: "/meta-ads-performance", label: "Meta Ads Performance", icon: "◎" },
   { path: "/add-influencer-campaign", label: "Add Campaign", icon: "+" },
   { path: "/agency-details", label: "Agencies", icon: "▤" },
+  { path: "/categories-services", label: "Categories & Services", icon: "☰" },
 ];
 
 export default function Sidebar({ collapsed, mobileOpen, activePath, onToggleCollapse, onNavigate, onCloseMobile }) {

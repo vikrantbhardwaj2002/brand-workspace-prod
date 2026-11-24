@@ -8,8 +8,10 @@ import EditingGoLive from "./pages/EditingGoLive";
 import MetaAdsPerformance from "./pages/MetaAdsPerformance";
 import BlankPage from "./pages/BlankPage";
 import AgencyDetails from "./pages/AgencyDetails";
+import CategoriesServices from "./pages/CategoriesServices";
 import Login from "./pages/Login";
 import ProtectedRoute from "./components/ProtectedRoute";
+import Toaster from "./components/Toaster";
 import { useAuth } from "./context/AuthContext";
 
 const routeTitles = {
@@ -19,6 +21,7 @@ const routeTitles = {
   "/editing-go-live": "Editing & Go-Live",
   "/meta-ads-performance": "Meta Ads Performance",
   "/agency-details": "Agency Details",
+  "/categories-services": "Categories & Services",
   "/login": "Sign in",
 };
 
@@ -103,6 +106,7 @@ export default function App() {
   else if (pathname === "/editing-go-live") page = <EditingGoLive />;
   else if (pathname === "/meta-ads-performance") page = <MetaAdsPerformance />;
   else if (pathname === "/agency-details") page = <AgencyDetails />;
+  else if (pathname === "/categories-services") page = <CategoriesServices />;
 
   const pageTitle = routeTitles[pathname] || "Brand Workspace";
 
@@ -125,6 +129,7 @@ export default function App() {
           <Footer />
         </div>
       </div>
+      <Toaster />
     </ProtectedRoute>
   );
 }

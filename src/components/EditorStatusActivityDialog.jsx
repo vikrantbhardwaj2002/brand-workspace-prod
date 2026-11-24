@@ -1,6 +1,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { currentStage, nextStages, addActivity } from "../utils/workflows";
+import { toastError, toastSuccess } from "../utils/toast";
 
 const displayDate = (value) => {
   if (!value) return "—";
@@ -83,7 +84,8 @@ export default function EditorStatusActivityDialog({
   );
   const [adsName, setAdsName] = useState(campaign.ads_name || "");
   const [comment, setComment] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(""); // form checks only; API results are shown as toasts
+  const [saving, setSaving] = useState(false);
 
   const showUrlField = Boolean(config.urlKey);
 
@@ -97,15 +99,16 @@ export default function EditorStatusActivityDialog({
 
   useEffect(() => {
     const onKey = (event) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !saving) onClose();
     };
 
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, saving]);
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
+    if (saving) return;
     setError("");
 
     const extra = {};
@@ -123,23 +126,34 @@ export default function EditorStatusActivityDialog({
       extra.ads_name = adsName.trim();
     }
 
+    let updates;
     try {
-      const updates = addActivity(campaign, workflowKey, {
+      updates = addActivity(campaign, workflowKey, {
         to: status,
         comment,
         user: userName,
         roles,
         ...extra,
       });
-
-      onAdd(updates);
-      setComment("");
     } catch (err) {
+      // Form check (e.g. missing comment) — no API call was made.
       setError(
         err instanceof Error
           ? err.message
           : "Could not add activity."
       );
+      return;
+    }
+
+    setSaving(true); // locks every field until the API answers
+    try {
+      await onAdd(updates);
+      setComment(""); // success → reset the form (status resets to the next stage)
+      toastSuccess(`${config.title} updated successfully.`);
+    } catch (err) {
+      toastError(err, `${config.title} could not be saved.`); // failure → keep everything entered
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -152,7 +166,7 @@ export default function EditorStatusActivityDialog({
         campaign.influencer_name || "Influencer"
       }`}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget && !saving) onClose();
       }}
     >
       <div className="flex max-h-[88dvh] w-[min(640px,100%)] flex-col overflow-hidden rounded-[15px] border border-slate-200 bg-white shadow-[0_24px_80px_rgba(12,22,45,0.25)]">
@@ -177,7 +191,8 @@ export default function EditorStatusActivityDialog({
           <button
             type="button"
             aria-label="Close dialog"
-            className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-lg text-slate-500 hover:bg-slate-200"
+            disabled={saving}
+            className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-lg text-slate-500 hover:bg-slate-200 disabled:opacity-50"
             onClick={onClose}
           >
             ×
@@ -251,7 +266,8 @@ export default function EditorStatusActivityDialog({
             </div>
           </section>
 
-          <form onSubmit={handleSubmit}>
+          <form onSubmit={handleSubmit} aria-busy={saving}>
+           <fieldset className="form-lock" disabled={saving}>
             <h3 className="m-0 mb-2 text-[12px] font-bold text-slate-700">
               Add activity
             </h3>
@@ -378,10 +394,11 @@ export default function EditorStatusActivityDialog({
                   type="submit"
                   className="h-[36px] rounded-lg border border-brand-600 bg-brand-600 px-4 text-[10px] font-bold text-white hover:brightness-95"
                 >
-                  Add activity
+                  {saving ? "Saving…" : "Add activity"}
                 </button>
               )}
             </div>
+           </fieldset>
           </form>
         </div>
       </div>

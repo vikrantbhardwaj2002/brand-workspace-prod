@@ -39,9 +39,9 @@ button:focus-visible,a:focus-visible{outline:3px solid rgba(71,85,105,.2);outlin
 .campaignTable-component .data-table td:first-child {
   position: sticky;
   left: 0;
-  width: 80px;
-  min-width: 80px;
-  max-width: 80px;
+  width: 104px; /* fits the "CAMPAIGN ID" header on one line */
+  min-width: 104px;
+  max-width: 104px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -51,7 +51,7 @@ button:focus-visible,a:focus-visible{outline:3px solid rgba(71,85,105,.2);outlin
 .campaignTable-component .data-table th:nth-child(2),
 .campaignTable-component .data-table td:nth-child(2) {
   position: sticky;
-  left: 80px;
+  left: 104px; /* = width of the first column */
   width: 180px;
   min-width: 180px;
   max-width: 180px;

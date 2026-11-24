@@ -2,9 +2,9 @@
 import { dateParts } from "../utils/dateParts";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  getCampaigns,
+  getEditingGoLiveCampaigns,
   getCurrentUser,
-  updateCampaign,
+  updateEditingGoLiveStatus,
 } from "../utils/api";
 import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
 import { STATUS_DIALOG_CONFIG } from "../utils/workflows";
@@ -124,7 +124,7 @@ export default function EditingGoLive() {
 
     try {
       const [rows, me] = await Promise.all([
-        getCampaigns(),
+        getEditingGoLiveCampaigns(),
         getCurrentUser(),
       ]);
 
@@ -274,21 +274,12 @@ export default function EditingGoLive() {
 
     const campaign = campaigns[index];
 
+    // Update the table only after the API succeeds. On failure the error is thrown back
+    // to the dialog, which shows a red toast and keeps what the user entered.
+    const saved = await updateEditingGoLiveStatus(campaign.id, updates);
     setCampaigns((current) =>
-      current.map((c, i) =>
-        i === index ? { ...c, ...updates } : c
-      )
+      current.map((c, i) => (i === index ? ensureHistories({ ...c, ...saved }) : c))
     );
-
-    try {
-      await updateCampaign(campaign.id ?? index, updates);
-    } catch (saveError) {
-      setError(
-        saveError instanceof Error
-          ? saveError.message
-          : "Status update could not be saved."
-      );
-    }
   }
 
   const selectClass =
@@ -507,7 +498,7 @@ export default function EditingGoLive() {
             <table className="w-max min-w-full border-collapse whitespace-nowrap text-center text-[11px] [&_thead_th]:whitespace-normal [&_thead_th]:align-middle [&_thead_th]:break-normal [&_thead_th]:min-w-[96px] [&_thead_th]:leading-[1.35]">
               <thead>
                 <tr className="bg-[#e8eef5] text-[9.5px] font-semibold uppercase tracking-[0.04em] text-[#374151]">
-                  <th className="px-4 py-2.5">ID</th>
+                  <th className="px-4 py-2.5">Campaign ID</th>
                   <th className="px-4 py-2.5">Influencer Name</th>
                   <th className="px-4 py-2.5">Editor Assigned To</th>
                   <th className="px-4 py-2.5">Editor Assigned To Remarks</th>
@@ -529,7 +520,7 @@ export default function EditingGoLive() {
                     key={id}
                   >
                     <td className="px-4 py-3">
-                      {campaign.inf_uid || "—"}
+                      {campaign.id ?? "—"}
                     </td>
                     <td className="px-4 py-3">
                       <span className="font-bold text-slate-700">

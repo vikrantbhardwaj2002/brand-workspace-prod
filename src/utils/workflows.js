@@ -43,7 +43,7 @@ export const WORKFLOWS = {
     statusKey:   "perf_team_status",
     historyKey:  "perf_team_history",
     default:     "Pending",
-    extraFields: ["per_live_date"],                 // also captures a date
+    extraFields: ["per_live_date", "ads_name"],     // also captures a date and the Ads Name
     FLOW: {
       "Pending":  { by: ["perf_team"], next: ["Live", "Rejected", "Dropped"] },
       "Live":     { by: ["perf_team"], next: ["Dropped"] },

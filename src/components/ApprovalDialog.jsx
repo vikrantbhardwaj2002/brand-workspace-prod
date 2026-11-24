@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { WORKFLOWS, currentStage, nextStages, addActivity } from "../utils/workflows";
+import { toastError, toastSuccess } from "../utils/toast";
 
 
 const WORKFLOW_KEY = "approval";
@@ -38,26 +39,38 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
 
   const [status, setStatus] = useState("");
   const [comment, setComment] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(""); // form checks only; API results are shown as toasts
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => { setStatus(options[0] ?? ""); }, [options]);
   useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape") onClose?.(); };
+    const onKey = (e) => { if (e.key === "Escape" && !saving) onClose?.(); };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, saving]);
 
   if (!campaign) return null;
 
-  function submit(e) {
+  async function submit(e) {
     e.preventDefault();
+    if (saving) return;
     setError("");
+    let updates;
     try {
-      const updates = addActivity(campaign, workflowKey, { to: status, comment, user: user?.name || "User", roles });
-      onAddActivity?.(updates);
-      setComment("");
+      updates = addActivity(campaign, workflowKey, { to: status, comment, user: user?.name || "User", roles });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not add activity.");
+      setError(err instanceof Error ? err.message : "Could not add activity."); // form check, no API call made
+      return;
+    }
+    setSaving(true); // locks every field until the API answers
+    try {
+      await onAddActivity?.(updates);
+      setComment(""); // success → reset the form (status resets to the next stage)
+      toastSuccess("Approval activity added successfully.");
+    } catch (err) {
+      toastError(err, "Approval activity could not be saved."); // failure → keep status and comment
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -67,7 +80,7 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
       role="dialog"
       aria-modal="true"
       aria-label={`Approval history · ${campaign.influencer_name || "Influencer"}`}
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose?.(); }}
+      onMouseDown={(e) => { if (e.target === e.currentTarget && !saving) onClose?.(); }}
     >
       <div className="flex max-h-[88dvh] w-[min(640px,100%)] flex-col overflow-hidden rounded-[15px] border border-slate-200 bg-white shadow-[0_24px_80px_rgba(12,22,45,0.25)]">
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
@@ -78,7 +91,7 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
               <span className={`inline-block rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${badgeClass(stage)}`}>{stage}</span>
             </p>
           </div>
-          <button type="button" aria-label="Close dialog" className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-lg text-slate-500 hover:bg-slate-200" onClick={onClose}>×</button>
+          <button type="button" aria-label="Close dialog" disabled={saving} className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-lg text-slate-500 hover:bg-slate-200 disabled:opacity-50" onClick={onClose}>×</button>
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-4">
@@ -114,7 +127,8 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
           </section>
 
           {/* Add activity */}
-          <form onSubmit={submit}>
+          <form onSubmit={submit} aria-busy={saving}>
+           <fieldset className="form-lock" disabled={saving}>
             <h3 className="m-0 mb-2 text-[12px] font-bold text-slate-700">Add approval activity</h3>
             {options.length === 0 ? (
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-[11px] text-slate-500">
@@ -151,9 +165,10 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
             <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-4">
               <button type="button" className="h-[36px] rounded-lg border border-slate-200 bg-white px-4 text-[10px] font-bold text-slate-600 hover:bg-slate-50" onClick={onClose}>Done</button>
               {options.length > 0 && (
-                <button type="submit" className="h-[36px] rounded-lg border border-brand-600 bg-brand-600 px-4 text-[10px] font-bold text-white hover:brightness-95">Add activity</button>
+                <button type="submit" className="h-[36px] rounded-lg border border-brand-600 bg-brand-600 px-4 text-[10px] font-bold text-white hover:brightness-95">{saving ? "Saving…" : "Add activity"}</button>
               )}
             </div>
+           </fieldset>
           </form>
         </div>
       </div>

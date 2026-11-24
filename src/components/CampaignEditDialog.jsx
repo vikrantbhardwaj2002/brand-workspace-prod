@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import useServiceCatalog from "../hooks/useServiceCatalog";
+import { toastError, toastSuccess } from "../utils/toast";
 
 // All styles are scoped to this dialog so dashboard-wide button/table styles cannot override it.
 const dialogStyles = `
@@ -57,28 +59,6 @@ const dialogStyles = `
 `;
 
 // Dropdown options are intentionally local/static; no backend option fetching occurs here.
-const CATEGORY_SERVICES = {
-  Awarness: ["Others"],
-  Beauty: [
-    "Korean Mani Pedi", "Korean Glow Facial", "Korean Body Polishing", "Korean Waxing ritual",
-    "Korean Body Spa", "Fuji Gel Wax", "Roll on waxing", "O3 Facial", "LED Facial", "Hair Spa",
-    "Berry Bomb Facial", "Mani-Pedi", "Korean Facial", "O3+ Facial", "Kumkumadi Facial",
-    "Body polishing", "Others", "O3+ Shine & Glow", "Deep tissue", "Waxing", "Mani cure/KGF",
-    "Korean Hydra Facial", "KGF", "KCU", "Salon", "Ice Cream Mani-Pedi", "Korean Waxing",
-    "Clean up", "Korean Hydra Body Polishing", "Beauty",
-  ],
-  "Female Spa": ["Swedish Massage", "Deep Tissue spa", "Spa", "Potli spa", "swedish spa", "Others", "Female Spa", "Korean spa ritual"],
-  "Korean Hydraglo Facial": ["Korean Hydraglo Facial", "Bust Enhacement", "HydraGlo Facial", "Others"],
-  LHR: ["LHR", "Others"],
-  "Male Hydra": ["Male Hydra", "Others", "Korean Hydra Facial"],
-  "Male LHR": ["Male LHR", "Others"],
-  "Male Spa": ["Deep Tissue Massage", "Cupping Therapy", "Others", "Korean Male body Spa", "Deep Tissue spa", "Korean Body Spa", "Male Spa", "Male pedicure"],
-  Others: ["Korea spa ritual", "Others"],
-  P2C: ["P2C"],
-  Tonning: ["Tonning"],
-  "Female Hydra": ["Female Hydra"],
-};
-
 const STATIC_OPTIONS = {
   platform: ["Instagram", "YouTube", "Others"],
   region: ["DNCR", "BHMP", "KCSGA"],
@@ -129,9 +109,9 @@ const NUMBER_FIELDS = new Set([
   "reposts", "saves", "total_engagement",
 ]);
 
-function getOptions(name, values) {
-  if (name === "category") return Object.keys(CATEGORY_SERVICES);
-  if (name === "services") return CATEGORY_SERVICES[values.category] || [];
+function getOptions(name, values, catalog) {
+  if (name === "category") return catalog.categories;
+  if (name === "services") return catalog.servicesFor(values.category);
   return STATIC_OPTIONS[name] || null;
 }
 
@@ -223,9 +203,9 @@ function SearchableSelect({ id, value, options = [], placeholder, disabled = fal
   );
 }
 
-function CampaignField({ name, value, values, onChange }) {
+function CampaignField({ name, value, values, onChange, catalog }) {
   const label = LABELS[name] || name.replaceAll("_", " ").replace(/\b\w/g, (character) => character.toUpperCase());
-  const options = getOptions(name, values);
+  const options = getOptions(name, values, catalog);
   const isNumeric = NUMBER_FIELDS.has(name);
   const isRequired = name === "influencer_name";
   const disabled = name === "poc";
@@ -274,6 +254,7 @@ export default function CampaignEditDialog({ open = false, campaign = {}, onSave
   const [values, setValues] = useState(() => ({ ...campaign }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const serviceCatalog = useServiceCatalog();
 
   useEffect(() => {
     setValues({ ...(campaign || {}) });
@@ -284,7 +265,7 @@ export default function CampaignEditDialog({ open = false, campaign = {}, onSave
     if (!open) return undefined;
     const previousOverflow = document.body.style.overflow;
     const handleEscape = (event) => {
-      if (event.key === "Escape") onClose?.();
+      if (event.key === "Escape" && !saving) onClose?.();
     };
     document.body.style.overflow = "hidden";
     document.addEventListener("keydown", handleEscape);
@@ -292,7 +273,7 @@ export default function CampaignEditDialog({ open = false, campaign = {}, onSave
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", handleEscape);
     };
-  }, [open, onClose]);
+  }, [open, onClose, saving]);
 
   if (!open) return null;
 
@@ -308,6 +289,7 @@ export default function CampaignEditDialog({ open = false, campaign = {}, onSave
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (saving) return;
     const influencerName = String(values.influencer_name ?? "").trim();
     if (!influencerName) {
       setError("Influencer Name is required.");
@@ -321,12 +303,13 @@ export default function CampaignEditDialog({ open = false, campaign = {}, onSave
       }
     }
 
-    setSaving(true);
+    setSaving(true); // locks every field until the API answers
     setError("");
     try {
-      await onSave?.({ ...values, influencer_name: influencerName });
+      await onSave?.({ ...values, influencer_name: influencerName }); // success → Home closes the dialog
+      toastSuccess("Campaign details updated successfully.");
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Unable to save campaign. Please try again.");
+      toastError(saveError, "Unable to save campaign. Please try again."); // failure → dialog stays open with the edits
     } finally {
       setSaving(false);
     }
@@ -355,6 +338,7 @@ export default function CampaignEditDialog({ open = false, campaign = {}, onSave
         <form onSubmit={handleSubmit} className="bw-edit-form">
           <div className="bw-edit-body">
             {error && <div role="alert" className="bw-edit-error">{error}</div>}
+            <fieldset className="form-lock" disabled={saving}>
             {GROUPS.map((group, index) => (
               <section key={group.title} className="bw-edit-section">
                 <div className="bw-edit-section-head">
@@ -364,11 +348,12 @@ export default function CampaignEditDialog({ open = false, campaign = {}, onSave
                 </div>
                 <div className="bw-edit-grid">
                   {group.fields.map((name) => (
-                    <CampaignField key={name} name={name} value={values[name]} values={values} onChange={updateField} />
+                    <CampaignField key={name} name={name} value={values[name]} values={values} onChange={updateField} catalog={serviceCatalog} />
                   ))}
                 </div>
               </section>
             ))}
+            </fieldset>
           </div>
 
           <footer className="bw-edit-footer">

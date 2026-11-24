@@ -9,7 +9,7 @@ const MONTHS = [
 
 // Column definitions drive both the table and the CSV export.
 const COLUMNS = [
-  { key: "inf_uid", label: "INF UID", type: "text" },
+  { key: "campaign_id", label: "Campaign ID", type: "text" },
   { key: "platform", label: "Platform", type: "platform" },
   { key: "influencer_name", label: "Influencer Name", type: "text" },
   { key: "inf_live_date", label: "Inf Live Date", type: "date" },

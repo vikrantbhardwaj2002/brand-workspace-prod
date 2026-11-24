@@ -50,10 +50,12 @@ const FIELDS = [
   { id: "ad_rights_days", label: "Ad rights (days)", numeric: true },
   { id: "editor_assigned_to", label: "Editor assigned to" },
   { id: "editor_assigned_date", label: "Editor assigned date" },
+  { id: "editor_assigned_to_remarks", label: "Editor assigned remarks" },
   { id: "editor_status", label: "Editor status" },
   { id: "editor_output_url", label: "Editor output URL" },
   { id: "perf_team_status", label: "Perf team status" },
   { id: "per_live_date", label: "Per live date" },
+  { id: "end_date", label: "End date (live + 30 days)" },
 ];
 
 // Derived — do not edit these by hand; add fields in FIELDS above.

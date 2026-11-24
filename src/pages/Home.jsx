@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getCampaigns, getViews, updateCampaign, saveViews, getCurrentUser } from "../utils/api";
 import CampaignFilters from "../components/CampaignFilters";
-import CategoryPerformance from "../components/CategoryPerformance";
 import CampaignTable from "../components/CampaignTable";
 import CampaignEditDialog from "../components/CampaignEditDialog";
 import ApprovalDialog from "../components/ApprovalDialog";
@@ -158,7 +157,7 @@ function influencerCell(c){
 function liveDateCell(c){const label=dateLabel(c.live_date);return c.video_link?\`<a class="date-link" href="\${escapeHtml(c.video_link)}" target="_blank" rel="noopener noreferrer" title="Open campaign video">\${label} ↗</a>\`:label;}
 
 function renderCell(id,c,index){
- if(id==='inf_uid'){const idValue=c.inf_uid!==''&&c.inf_uid!=null?escapeHtml(c.inf_uid):'—';return '<button class="id-edit-trigger" type="button" data-edit="'+index+'" title="Edit campaign details">'+idValue+'</button>'; }
+ if(id==='id'){const idValue=c.id!==''&&c.id!=null?escapeHtml(c.id):'—';return '<button class="id-edit-trigger" type="button" data-edit="'+index+'" title="Edit campaign details">'+idValue+'</button>'; }
  if(id==='influencer_name')return influencerCell(c);
  if(id==='live_date')return liveDateCell(c);
  if(id==='category_services')return \`\${escapeHtml(c.category||'—')}<div class="handle">\${escapeHtml(c.services||'—')}</div>\`;
@@ -178,10 +177,10 @@ function renderCell(id,c,index){
 }
 function renderCampaigns(rows){
  const entries=getViewEntries();
- // Keep inf_uid first in every view and prevent duplicate columns.
- const visibleCols=[...new Set(['inf_uid','influencer_name',...getFixedIds(),...entries.map(x=>x.id)])];
+ // Keep the campaign ID first in every view and prevent duplicate columns.
+ const visibleCols=[...new Set(['id','influencer_name',...getFixedIds(),...entries.map(x=>x.id)])];
  const catalog=[...getFixedColumns(),...getBaseCatalog(),...entries.filter(x=>x.kind==='metric').map(m=>({id:m.id,label:m.label}))];
- const columnLabel=id=>id==='inf_uid'?'ID':id==='influencer_name'?'Influencer Name':prettyLabel(catalog.find(c=>c.id===id)?.label||id);
+ const columnLabel=id=>id==='id'?'Campaign ID':id==='influencer_name'?'Influencer Name':prettyLabel(catalog.find(c=>c.id===id)?.label||id);
  const prettyLabel=l=>/_/.test(l)?l.replace(/_+/g,' ').trim().replace(/^./,ch=>ch.toUpperCase()):l;
  $('campaignHead').innerHTML='<tr>'+visibleCols.map(id=>'<th><span class="th-label">'+escapeHtml(columnLabel(id))+'</span></th>').join('')+'</tr>';
  $('campaignRows').innerHTML=rows.map(c=>{const i=campaigns.indexOf(c);return '<tr>'+visibleCols.map(id=>'<td>'+renderCell(id,c,i)+'</td>').join('')+'</tr>';}).join('');
@@ -201,7 +200,6 @@ function render(){
 searchFilterIds.forEach(id=>$(id).addEventListener('input',render));
 $('clearFilters').addEventListener('click',()=>{searchFilterIds.forEach(id=>$(id).value='');filterOptions.forEach(([id])=>selectedFilters[id]=[]);selectedMonths=[];selectedYears=[defaultYear];buildFilterDropdowns();buildMultiOptions();[...document.querySelectorAll('.multi-select details')].forEach(d=>d.open=false);render();});
 
-function showToast(message){window.dispatchEvent(new CustomEvent('brand-workspace:toast',{detail:{message}}));}
 function showModal(id){$(id).hidden=false;document.body.style.overflow='hidden';}
 function hideModal(id){$(id).hidden=true;document.body.style.overflow='';}
 
@@ -222,7 +220,7 @@ $('campaignRows').addEventListener('click',e=>{
 });
 
 // ---- external events ----
-window.addEventListener('brand-workspace:campaign-updated',()=>{buildFilterDropdowns();buildMultiOptions();render();showToast('Record updated.');});
+window.addEventListener('brand-workspace:campaign-updated',()=>{buildFilterDropdowns();buildMultiOptions();render();}); // the save dialogs show the success toast
 window.addEventListener('brand-workspace:view-changed',()=>render());
 
 // ---- initial paint ----
@@ -347,7 +345,7 @@ export default function Home() {
       modified_at: new Date().toISOString(),
       modified_by: currentUser?.name || "Workspace User",
     };
-    const saved = await updateCampaign(index, nextCampaign);
+    const saved = await updateCampaign(base.id, nextCampaign);
     if (Array.isArray(localCampaigns)) localCampaigns[index] = saved || nextCampaign;
     setStatusDialog((prev) => (prev ? { ...prev, campaign: saved || nextCampaign } : prev)); // refresh history
     window.dispatchEvent(new CustomEvent("brand-workspace:campaign-updated", {
@@ -365,7 +363,7 @@ export default function Home() {
       modified_at: new Date().toISOString(),
       modified_by: currentUser?.name || "Workspace User",
     };
-    const saved = await updateCampaign(approvalIndex, nextCampaign);
+    const saved = await updateCampaign(base.id, nextCampaign);
     if (Array.isArray(localCampaigns)) localCampaigns[approvalIndex] = saved || nextCampaign;
     setApprovalCampaign(saved || nextCampaign); // refresh the dialog's history
     window.dispatchEvent(new CustomEvent("brand-workspace:campaign-updated", {
@@ -385,7 +383,7 @@ export default function Home() {
       modified_at: new Date().toISOString(),
       modified_by: currentUser?.name || "Workspace User",
     };
-    const saveKey = editCampaign.id ?? editCampaignIndex;
+    const saveKey = editCampaign.id;
     if (saveKey === null || saveKey === undefined) {
       throw new Error("Unable to identify this campaign. Close the dialog and open it again.");
     }
@@ -419,8 +417,6 @@ export default function Home() {
         </div>
         <main className="dashboard-main">
           <ViewConfiguration />
-
-          <CategoryPerformance />
 
           <CampaignFilters />
 

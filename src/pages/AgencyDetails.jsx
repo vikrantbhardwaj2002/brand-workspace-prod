@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createAgency, getAgencies, updateAgency } from "../utils/api";
+import { toastError, toastSuccess } from "../utils/toast";
 
 const EMPTY_FORM = { agency_name: "", poc: "", mobile_number: "" };
 const CURRENT_USER = "Demo User";
@@ -27,11 +28,10 @@ export default function AgencyDetails() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingAgency, setEditingAgency] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
-  const [formError, setFormError] = useState("");
+  const [formError, setFormError] = useState(""); // form checks only; API results are shown as toasts
 
   async function loadAgencies() {
     setLoading(true);
@@ -69,7 +69,6 @@ export default function AgencyDetails() {
     setEditingAgency(null);
     setForm(EMPTY_FORM);
     setFormError("");
-    setSuccess("");
     setDialogOpen(true);
   }
 
@@ -81,7 +80,6 @@ export default function AgencyDetails() {
       mobile_number: agency.mobile_number ?? "",
     });
     setFormError("");
-    setSuccess("");
     setDialogOpen(true);
   }
 
@@ -99,26 +97,26 @@ export default function AgencyDetails() {
 
   async function handleSubmit(event) {
     event.preventDefault();
+    if (saving) return;
     if (!form.agency_name.trim()) {
       setFormError("Agency Name is required.");
       return;
     }
-    setSaving(true);
+    setSaving(true); // locks every field until the API answers
     setFormError("");
-    setSuccess("");
     try {
       if (editingAgency) {
         const updated = await updateAgency(editingAgency.id, form);
         setAgencies((current) => current.map((agency) => agency.id === updated.id ? updated : agency));
-        setSuccess("Agency details updated successfully.");
+        toastSuccess("Agency details updated successfully.");
       } else {
         const created = await createAgency(form);
         setAgencies((current) => [created, ...current]);
-        setSuccess("Agency added successfully.");
+        toastSuccess("Agency added successfully.");
       }
-      closeDialog();
+      closeDialog(); // success → close and reset the form
     } catch (saveError) {
-      setFormError(saveError instanceof Error ? saveError.message : "Agency details could not be saved.");
+      toastError(saveError, "Agency details could not be saved."); // failure → keep the form as typed
     } finally {
       setSaving(false);
     }
@@ -142,7 +140,6 @@ export default function AgencyDetails() {
       </div>
 
       {error && <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] text-rose-700" role="alert">{error}</div>}
-      {success && <div className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-[11px] text-emerald-700" role="status">{success}</div>}
 
       <section className="overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(31,49,57,0.035)]">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-4 sm:px-5">
@@ -227,7 +224,8 @@ export default function AgencyDetails() {
               <button type="button" onClick={closeDialog} disabled={saving} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50" aria-label="Close dialog">×</button>
             </header>
 
-            <form onSubmit={handleSubmit} className="min-h-0 overflow-y-auto">
+            <form onSubmit={handleSubmit} aria-busy={saving} className="min-h-0 overflow-y-auto">
+             <fieldset className="form-lock" disabled={saving}>
               <div className="grid grid-cols-1 gap-4 px-5 py-5">
                 <label className="flex flex-col gap-1.5">
                   <span className="text-[11px] font-semibold text-slate-600">Agency Name <span className="text-rose-600">*</span></span>
@@ -250,6 +248,7 @@ export default function AgencyDetails() {
                 <button type="button" onClick={closeDialog} disabled={saving} className="h-[37px] rounded-lg border border-slate-200 px-4 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
                 <button type="submit" disabled={saving} className="h-[37px] min-w-[112px] rounded-lg bg-brand-600 px-4 text-[11px] font-bold text-white transition hover:bg-brand-700 disabled:cursor-wait disabled:opacity-60">{saving ? "Saving…" : editingAgency ? "Save Changes" : "Add Agency"}</button>
               </footer>
+             </fieldset>
             </form>
           </section>
         </div>
