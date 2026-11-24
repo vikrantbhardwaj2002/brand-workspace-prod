@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { dateParts } from "../utils/dateParts";
 
 /*
  * CustomFilter — a self-contained, plug-and-play campaign filter.
@@ -49,8 +50,8 @@ function uniqueValues(rows, accessor) {
   return [...new Set(rows.map(get).map((v) => (v == null ? "" : String(v))).filter((v) => v !== ""))]
     .sort((a, b) => a.localeCompare(b));
 }
-const yearOf = (c) => String(c.live_date ?? "").slice(0, 4);
-const monthOf = (c) => String(c.live_date ?? "").slice(5, 7);
+const yearOf = (c) => dateParts(c.date).year;
+const monthOf = (c) => dateParts(c.date).month;
 
 const styles = String.raw`
 .custom-filter .filter-panel{background:#fff;border:1px solid var(--line,#e3e9eb);border-radius:13px;box-shadow:var(--shadow,0 4px 18px rgba(31,49,57,.05));padding:17px;margin-bottom:20px}

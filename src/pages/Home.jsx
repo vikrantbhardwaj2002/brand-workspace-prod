@@ -91,9 +91,12 @@ function updateFilterSelection(id,event){
 }
 filterOptions.forEach(([id])=>$(id+'Options').addEventListener('change',event=>updateFilterSelection(id,event)));
 
+// Month/Year filters use the date column ("2026-11-24" or "Jan-2026").
+const MONTH_KEYS=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+function dateYM(v){const t=String(v??'').trim();let m=t.match(/^(\\d{4})-(\\d{2})/);if(m)return{year:m[1],month:m[2]};m=t.match(/^([A-Za-z]{3})[A-Za-z]*[-\\s](\\d{4})$/);if(m){const i=MONTH_KEYS.indexOf(m[1].toLowerCase());if(i>=0)return{year:m[2],month:String(i+1).padStart(2,'0')};}return{year:'',month:''};}
 function buildMultiOptions(){
  $('monthOptions').innerHTML='<label class="multi-all"><input type="checkbox" id="allMonths" '+(selectedMonths.length?'':'checked')+'> All months</label>'+monthNames.map((m,i)=>\`<label><input type="checkbox" data-month="\${i+1}" \${selectedMonths.includes(i+1)?'checked':''}> \${m}</label>\`).join('');
- const years=[...new Set([...campaigns.map(c=>c.live_date?Number(c.live_date.slice(0,4)):null).filter(Boolean),defaultYear])].sort((a,b)=>a-b);
+ const years=[...new Set([...campaigns.map(c=>Number(dateYM(c.date).year)||null).filter(Boolean),defaultYear])].sort((a,b)=>a-b);
  $('yearOptions').innerHTML='<label class="multi-all"><input type="checkbox" id="allYears" '+(selectedYears.length?'':'checked')+'> All years</label>'+years.map(y=>\`<label><input type="checkbox" data-year="\${y}" \${selectedYears.includes(y)?'checked':''}> \${y}</label>\`).join('');
  updateMultiSummary();
 }
@@ -122,8 +125,8 @@ function getFiltered(){
  const val=id=>$(id).value.trim().toLowerCase();
  return campaigns.filter(c=>{
   if(selectedFilters.category.length&&!selectedFilters.category.some(v=>String(c.category||'').toLowerCase()===String(v).toLowerCase()))return false;
-  if(selectedMonths.length&&!selectedMonths.includes(Number((c.live_date||'').slice(5,7))))return false;
-  if(selectedYears.length&&!selectedYears.includes(Number((c.live_date||'').slice(0,4))))return false;
+  if(selectedMonths.length&&!selectedMonths.includes(Number(dateYM(c.date).month)))return false;
+  if(selectedYears.length&&!selectedYears.includes(Number(dateYM(c.date).year)))return false;
   if(val('influencer')&&!String(c.influencer_name||'').toLowerCase().includes(val('influencer')))return false;
   if(val('profile')&&!String(c.social_handle||'').toLowerCase().includes(val('profile'))&&!String(c.profile_url||'').toLowerCase().includes(val('profile')))return false;
   for(const [id,key] of filterOptions){

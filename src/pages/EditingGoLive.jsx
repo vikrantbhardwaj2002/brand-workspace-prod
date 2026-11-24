@@ -1,4 +1,5 @@
 
+import { dateParts } from "../utils/dateParts";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   getCampaigns,
@@ -31,8 +32,8 @@ const displayDate = (value) => {
       });
 };
 
-const yearOf = (campaign) => String(campaign.live_date ?? "").slice(0, 4);
-const monthOf = (campaign) => String(campaign.live_date ?? "").slice(5, 7);
+const yearOf = (campaign) => dateParts(campaign.date).year;
+const monthOf = (campaign) => dateParts(campaign.date).month;
 
 function ensureHistories(campaign) {
   const editorHistory = Array.isArray(campaign.editor_status_history)
