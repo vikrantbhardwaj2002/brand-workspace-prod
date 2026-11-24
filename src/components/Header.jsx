@@ -25,12 +25,15 @@ export default function Header({ title, onMenuClick, onNavigate }) {
     <header className="sticky top-0 z-20 flex h-[62px] min-h-[62px] items-center justify-between gap-4 border-b border-slate-200 bg-white px-3.5 sm:px-5 md:h-[72px] md:min-h-[72px] md:px-7">
       <div className="flex min-w-0 items-center gap-3.5">
         <button
-          className="flex h-[38px] w-[38px] items-center justify-center rounded-[10px] border border-slate-200 bg-white text-[19px] leading-none text-slate-700 transition hover:bg-slate-50 md:hidden"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50 md:hidden"
           type="button"
           aria-label="Open navigation"
           onClick={onMenuClick}
+          style={{ padding: 0, border: "1px solid #e2e8f0" }}
         >
-          ☰
+          <svg className="shrink-0" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
         </button>
         <div className="min-w-0">
           <div className="mb-0.5 hidden text-[10px] uppercase tracking-[0.08em] text-slate-400 md:block">
