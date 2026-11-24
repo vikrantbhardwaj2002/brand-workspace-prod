@@ -33,8 +33,9 @@ npm test
 ## Project structure
 - `src/components/` — Header, collapsible Sidebar, Footer, campaign filters, campaign table, edit and approval dialogs, and view configuration.
 - `src/pages/` — Home, campaign entry, performance editing, agency details and blank fallback pages.
-- `src/utils/api.js` — Dummy API functions. Replace the function internals with backend requests when ready.
-- `src/utils/mockData.js` — Sample campaign data and shared field-group definitions.
+- `src/utils/api.js` — Every API call the app makes (HTTP to the backend). The API address is in `src/utils/apiConfig.js`.
+- `backend/` — The backend: Node + SQLite, tables per `Brand_Workspace_Backend_ERD.excalidraw`. See `backend/README.md`.
+- `src/localApi/` — Browser mode only: runs the backend's own routes and services inside the page, with SQLite (sql.js) saved in the browser's IndexedDB.
 - `src/index.css` — Tailwind CSS v4 entry point and small global base layer.
 
 ## Styling
@@ -44,14 +45,44 @@ npm test
 - Existing feature-specific dashboard styles are retained within their corresponding JSX modules where they support the current table, filter, dialog and legacy DOM interaction behaviour. Tailwind utilities are available to continue migrating those feature styles without changing the data or business logic.
 - No separate component CSS files are used.
 
-## Prototype behaviour
-- Home loads campaigns, field groups and saved views through `utils/api.js`.
-- Add Campaign and Editing & Go-Live use the same in-memory dummy API store.
-- Campaign edit and approval history actions update the shared campaign store.
-- View configuration persists through the API abstraction and browser storage in this prototype.
+## Running locally
+Two terminals from the project root:
+
+```bash
+npm run backend   # API on http://localhost:4000/api/v1, data in backend/data/brand_workspace.db
+npm run dev       # the app; Vite forwards /api to the backend
+```
+
+Sign in with `admin@yesmadam.com` / `admin123` (more sample accounts in `backend/README.md`).
+
+## Behaviour
+- Every page loads and saves through `utils/api.js`, which calls the backend; data is stored in SQLite and survives refreshes.
+- Campaign edits, approval / editor / perf status updates, agencies, categories and services are all saved by the backend.
+- Saved views are frontend-only config (`utils/savedViews.js`); changes last until the page is refreshed.
 - Formula validation is performed in the frontend for the supported arithmetic expression syntax.
 - The dashboard includes multi-select filters, saved views, custom formula metrics, approval history, campaign editing and CSV export.
 - Campaign data remains tabular on narrow screens with horizontal scrolling.
 - Unknown routes render a blank page inside the application shell.
 
-The prototype uses dummy in-memory data. Refreshing the browser resets campaign and view changes made in the in-memory API store; view configuration is additionally retained by browser local storage. Backend persistence and authentication are not included.
+## Browser mode (prototype, no server)
+
+The backend code can also run inside the page, so the app works on GitHub Pages with no server.
+Each browser keeps its own copy of the data (starting from the sample data); nobody else sees it.
+"Reset demo data" on the sign-in page goes back to the sample data.
+
+| Command | What it does |
+|---|---|
+| `npm run dev:browser` | Run the app locally in browser mode (no `npm run backend` needed) |
+| `npm run build:browser` | Build in browser mode into `dist/` |
+| `npm run deploy` | Build in browser mode and publish to GitHub Pages |
+| `npm run deploy:server` | Build for a real hosted backend and publish to GitHub Pages |
+
+## Deploying with a real backend
+
+Host the backend (set `CORS_ORIGINS=https://<username>.github.io` and a strong `JWT_SECRET` on it), then:
+
+```bash
+VITE_API_BASE_URL=https://<your-api>/api/v1 npm run deploy:server
+```
+
+Browser mode is then unused; `src/localApi/` and the `sql.js` dependency can be deleted.

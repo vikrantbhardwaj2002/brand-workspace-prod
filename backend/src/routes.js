@@ -1,0 +1,61 @@
+// Every endpoint, in sidebar order. All paths are under /api/v1 and need
+// "Authorization: Bearer <token>" except POST /auth/login and GET /health.
+import { createRouter, badRequest, created } from "./http.js";
+import { login, listUsersWithRoles } from "./services/users.js";
+import {
+  listCampaigns, createCampaign, updateCampaign, addCampaignActivity, toEditingGoLiveRow,
+} from "./services/campaigns.js";
+import {
+  listAgencies, createAgency, updateAgency,
+  listActiveServiceCatalog, listCategories, listAllServices, createCategory, createService,
+  listMetaAds,
+} from "./services/masters.js";
+
+const idParam = (value) => {
+  const id = Number(value);
+  if (!Number.isInteger(id) || id <= 0) throw badRequest("Invalid id.");
+  return id;
+};
+
+export const PUBLIC_ROUTES = new Set(["POST /auth/login", "GET /health"]);
+
+export function buildRoutes() {
+  const r = createRouter();
+
+  r.get("/health", () => ({ ok: true }));
+
+  // LOGIN (all pages)
+  r.post("/auth/login", ({ db, body }) => login(db, body));
+  r.get("/auth/me", ({ me }) => me);
+  r.get("/users/roles", ({ db }) => listUsersWithRoles(db)); // "Send to" dropdowns (filtered by workflows.js)
+
+  // HOME (dashboard + Edit Campaign dialog + approval / status dialogs)
+  r.get("/campaigns", ({ db }) => listCampaigns(db));
+  r.patch("/campaigns/:id", ({ db, params, body, me }) => updateCampaign(db, idParam(params.id), body, me));
+  r.post("/campaigns/:id/activities", ({ db, params, body, me }) => addCampaignActivity(db, idParam(params.id), body, me));
+  r.get("/services", ({ db }) => listActiveServiceCatalog(db));
+
+  // EDITING & GO-LIVE (its own calls: only the columns it shows; only editor / perf activities)
+  r.get("/editing-go-live", ({ db }) => listCampaigns(db).map(toEditingGoLiveRow));
+  r.post("/editing-go-live/:id/activities", ({ db, params, body, me }) =>
+    toEditingGoLiveRow(addCampaignActivity(db, idParam(params.id), body, me, { allowedWorkflows: ["editor", "perf"] })));
+
+  // META ADS PERFORMANCE
+  r.get("/meta-ads", ({ db }) => listMetaAds(db));
+
+  // ADD CAMPAIGN
+  r.post("/campaigns", ({ db, body, me }) => created(createCampaign(db, body, me)));
+
+  // AGENCIES
+  r.get("/agencies", ({ db }) => listAgencies(db));
+  r.post("/agencies", ({ db, body, me }) => created(createAgency(db, body, me)));
+  r.patch("/agencies/:id", ({ db, params, body, me }) => updateAgency(db, idParam(params.id), body, me));
+
+  // CATEGORIES & SERVICES
+  r.get("/categories", ({ db }) => listCategories(db));
+  r.post("/categories", ({ db, body, me }) => created(createCategory(db, body, me)));
+  r.get("/services/all", ({ db }) => listAllServices(db));
+  r.post("/services", ({ db, body, me }) => created(createService(db, body, me)));
+
+  return r;
+}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getCampaigns, getViews, updateCampaign, saveViews, getCurrentUser } from "../utils/api";
+import { getCampaigns, getViews, updateCampaign, addCampaignActivity, saveViews, getCurrentUser } from "../utils/api";
 import CampaignFilters from "../components/CampaignFilters";
 import CampaignTable from "../components/CampaignTable";
 import CampaignEditDialog from "../components/CampaignEditDialog";
@@ -334,40 +334,30 @@ export default function Home() {
 
   const closeStatus = () => setStatusDialog(null);
 
-  const handleStatusActivity = async (updates) => {
+  // Status / approval dialogs send one new step: { status, comment, ...extras }.
+  // The API appends the history row and sets the status together, then returns the saved campaign.
+  const handleStatusActivity = async (activity) => {
     if (!statusDialog || statusDialog.index === null || statusDialog.index === undefined) return;
     const index = statusDialog.index;
     const localCampaigns = window.__INFLUENCER_DASHBOARD_DATA__?.campaigns;
     const base = (Array.isArray(localCampaigns) && localCampaigns[index]) || statusDialog.campaign;
-    const nextCampaign = {
-      ...base,
-      ...updates,
-      modified_at: new Date().toISOString(),
-      modified_by: currentUser?.name || "Workspace User",
-    };
-    const saved = await updateCampaign(base.id, nextCampaign);
-    if (Array.isArray(localCampaigns)) localCampaigns[index] = saved || nextCampaign;
-    setStatusDialog((prev) => (prev ? { ...prev, campaign: saved || nextCampaign } : prev)); // refresh history
+    const saved = await addCampaignActivity(base.id, statusDialog.type, activity);
+    if (Array.isArray(localCampaigns)) localCampaigns[index] = saved;
+    setStatusDialog((prev) => (prev ? { ...prev, campaign: saved } : prev)); // refresh history
     window.dispatchEvent(new CustomEvent("brand-workspace:campaign-updated", {
-      detail: { campaign: saved || nextCampaign, index },
+      detail: { campaign: saved, index },
     }));
   };
 
-  const handleApprovalActivity = async (updates) => {
+  const handleApprovalActivity = async (activity) => {
     if (approvalIndex === null || approvalIndex === undefined) return;
     const localCampaigns = window.__INFLUENCER_DASHBOARD_DATA__?.campaigns;
     const base = (Array.isArray(localCampaigns) && localCampaigns[approvalIndex]) || approvalCampaign;
-    const nextCampaign = {
-      ...base,
-      ...updates,
-      modified_at: new Date().toISOString(),
-      modified_by: currentUser?.name || "Workspace User",
-    };
-    const saved = await updateCampaign(base.id, nextCampaign);
-    if (Array.isArray(localCampaigns)) localCampaigns[approvalIndex] = saved || nextCampaign;
-    setApprovalCampaign(saved || nextCampaign); // refresh the dialog's history
+    const saved = await addCampaignActivity(base.id, "approval", activity);
+    if (Array.isArray(localCampaigns)) localCampaigns[approvalIndex] = saved;
+    setApprovalCampaign(saved); // refresh the dialog's history
     window.dispatchEvent(new CustomEvent("brand-workspace:campaign-updated", {
-      detail: { campaign: saved || nextCampaign, index: approvalIndex },
+      detail: { campaign: saved, index: approvalIndex },
     }));
   };
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { WORKFLOWS, currentStage, nextStages, addActivity } from "../utils/workflows";
 import { toastError, toastSuccess } from "../utils/toast";
+import SendToField, { useSendTo } from "./SendToField";
 
 
 const WORKFLOW_KEY = "approval";
@@ -42,6 +43,8 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
   const [error, setError] = useState(""); // form checks only; API results are shown as toasts
   const [saving, setSaving] = useState(false);
 
+  const sendTo = useSendTo(campaign, workflowKey, status); // "Send to" person for "Sent for approval"
+
   useEffect(() => { setStatus(options[0] ?? ""); }, [options]);
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape" && !saving) onClose?.(); };
@@ -55,16 +58,20 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
     e.preventDefault();
     if (saving) return;
     setError("");
-    let updates;
     try {
-      updates = addActivity(campaign, workflowKey, { to: status, comment, user: user?.name || "User", roles });
+      // Same rule check the server runs; shows the problem inline before any API call.
+      addActivity(campaign, workflowKey, { to: status, comment, user: user?.name || "User", roles, sent_to: sendTo.value });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add activity."); // form check, no API call made
       return;
     }
     setSaving(true); // locks every field until the API answers
     try {
-      await onAddActivity?.(updates);
+      await onAddActivity?.({
+        status,
+        comment: comment.trim(),
+        ...(sendTo.needed ? { sent_to: Number(sendTo.value) } : {}),
+      }); // server appends the history row
       setComment(""); // success → reset the form (status resets to the next stage)
       toastSuccess("Approval activity added successfully.");
     } catch (err) {
@@ -105,12 +112,13 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
                     <th className="px-3 py-2.5">User</th>
                     <th className="px-3 py-2.5">Comment</th>
                     <th className="px-3 py-2.5">Approval status</th>
+                    <th className="px-3 py-2.5">Sent to</th>
                     <th className="px-3 py-2.5">Created at</th>
                   </tr>
                 </thead>
                 <tbody>
                   {history.length === 0 ? (
-                    <tr><td colSpan={4} className="px-3 py-4 text-center text-slate-400">No activity yet.</td></tr>
+                    <tr><td colSpan={5} className="px-3 py-4 text-center text-slate-400">No activity yet.</td></tr>
                   ) : history.map((h, i) => (
                     <tr key={i} className="border-t border-slate-100 align-top text-slate-600">
                       <td className="px-3 py-2.5">{h.user || "—"}</td>
@@ -118,6 +126,7 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
                       <td className="px-3 py-2.5">
                         <span className={`inline-block rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${badgeClass(h.status)}`}>{h.status || "—"}</span>
                       </td>
+                      <td className="px-3 py-2.5">{h.sent_to || "—"}</td>
                       <td className="px-3 py-2.5">{timestampLabel(h.created_at)}</td>
                     </tr>
                   ))}
@@ -143,10 +152,11 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
                   </label>
                   <label className="flex flex-col gap-1.5">
                     <span className="text-[10px] font-bold text-slate-600">Approval status</span>
-                    <select value={status} onChange={(e) => setStatus(e.target.value)} className="h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10">
+                    <select value={status} onChange={(e) => { setStatus(e.target.value); setError(""); }} className="h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10">
                       {options.map((o) => <option key={o} value={o}>{o}</option>)}
                     </select>
                   </label>
+                  <SendToField sendTo={sendTo} />
                 </div>
                 <label className="mt-3 flex flex-col gap-1.5">
                   <span className="text-[10px] font-bold text-slate-600">Comment <span className="text-rose-500">*</span></span>

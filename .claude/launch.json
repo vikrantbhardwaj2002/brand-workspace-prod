@@ -7,6 +7,13 @@
       "runtimeArgs": ["run", "dev", "--", "--port", "63341", "--strictPort"],
       "port": 63341,
       "autoPort": false
+    },
+    {
+      "name": "dev-browser-mode",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev:browser", "--", "--port", "63342", "--strictPort"],
+      "port": 63342,
+      "autoPort": false
     }
   ]
 }

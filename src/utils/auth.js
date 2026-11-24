@@ -1,53 +1,29 @@
-// Dummy authentication API for the prototype.
-//
-// Today this fakes a login and issues a fake JWT-shaped token. When the real
-// backend is ready, replace the body of `login` with a fetch/axios call that
-// posts the credentials and returns the server-issued JWT, e.g.:
-//
-//   const res = await fetch("/api/auth/login", { method: "POST", ... });
-//   const { token, user } = await res.json();
-//
-// Everything else (token storage, header, guard) stays the same.
+// Authentication: POST {API}/auth/login → { token, user } from the backend.
+// The token is a JWT whose payload is { sub, name, email, roles, exp }; the app reads the
+// signed-in user from it. Token storage, header and route guard all live here.
+import { API_BASE_URL, apiFetch } from "./apiConfig.js";
+
+export const SERVER_UNREACHABLE = "Cannot reach the server. Check your connection and that the API is running (locally: npm run backend).";
 
 const TOKEN_KEY = "brand-workspace-token";
 const USER_KEY = "brand-workspace-user";
 
-// Demo credentials accepted by the dummy API. Remove once the backend is live.
-const DEMO_CREDENTIALS = { email: "admin@yesmadam.com", password: "admin123" };
-
-const encode = (value) => {
-  try {
-    return btoa(unescape(encodeURIComponent(JSON.stringify(value))));
-  } catch {
-    return "";
-  }
-};
+// Sample admin account created by the backend seed (backend/src/db/seed.js), shown as a hint on
+// the sign-in page. Remove the hint (Login.jsx) before going to production.
+export const DEMO_LOGIN = { email: "admin@yesmadam.com", password: "admin123" };
 
 const decode = (segment) => {
   try {
-    return JSON.parse(decodeURIComponent(escape(atob(segment))));
+    // JWTs use base64url ("-", "_", no padding); atob needs standard base64.
+    const base64 = segment.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(segment.length / 4) * 4, "=");
+    return JSON.parse(decodeURIComponent(escape(atob(base64))));
   } catch {
     return null;
   }
 };
 
-// Build a fake, JWT-shaped token (header.payload.signature) so the shape
-// matches what a real server will return later.
-function makeFakeJwt(user) {
-  const header = encode({ alg: "HS256", typ: "JWT" });
-  const payload = encode({
-    sub: user.id,
-    name: user.name,
-    email: user.email,
-    roles: user.roles,
-    iat: Math.floor(Date.now() / 1000),
-    exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24, // 24h
-  });
-  return `${header}.${payload}.dummy-signature`;
-}
-
-// Read the user object out of a JWT payload (works for the fake token above
-// and for a real JWT the same way).
+// Read the user object out of the JWT payload. The server checks the signature on every
+// request; an invalid token gets a 401, which signs the user out (see api.js).
 export function parseToken(token) {
   if (!token || typeof token !== "string") return null;
   const parts = token.split(".");
@@ -88,35 +64,36 @@ export function isAuthenticated() {
   return Boolean(getStoredUser());
 }
 
-// Dummy login. Resolves with { token, user } on success, rejects on bad creds.
-export async function login({ email, password }) {
-  // Simulate network latency so the UI loading state is visible.
-  await new Promise((resolve) => setTimeout(resolve, 400));
-
-  const matches =
-    String(email).trim().toLowerCase() === DEMO_CREDENTIALS.email &&
-    String(password) === DEMO_CREDENTIALS.password;
-
-  if (!matches) {
-    throw new Error("Invalid email or password.");
-  }
-
-  const user = {
-    id: "demo-user",
-    name: "Workspace Admin",
-    email: DEMO_CREDENTIALS.email,
-    roles: ["influencer", "influencer_lead", "admin"],
-  };
-  const token = makeFakeJwt(user);
-
+function storeSession(token, user) {
   try {
     window.localStorage.setItem(TOKEN_KEY, token);
     window.localStorage.setItem(USER_KEY, JSON.stringify(user));
   } catch {
-    // Storage is optional in this prototype.
+    // Storage can be blocked (private mode); the session then lasts until refresh.
   }
+}
 
-  return { token, user };
+// Resolves with { token, user } on success, rejects with the server's message otherwise.
+export async function login({ email, password }) {
+  let response;
+  try {
+    response = await apiFetch(`${API_BASE_URL}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+  } catch {
+    throw new Error(SERVER_UNREACHABLE);
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data?.token) {
+    if (data?.error?.message) throw new Error(data.error.message);
+    // No JSON answer (e.g. the dev proxy's 500 when the backend is stopped) — not a password problem.
+    if (!data || response.status >= 500) throw new Error(SERVER_UNREACHABLE);
+    throw new Error("Invalid email or password.");
+  }
+  storeSession(data.token, data.user);
+  return { token: data.token, user: data.user };
 }
 
 export function logout() {
@@ -128,4 +105,3 @@ export function logout() {
   }
 }
 
-export const DEMO_LOGIN = DEMO_CREDENTIALS;

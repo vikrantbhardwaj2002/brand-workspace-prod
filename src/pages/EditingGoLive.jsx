@@ -263,7 +263,8 @@ export default function EditingGoLive() {
     setEditorFilter("");
   }
 
-  async function addStatusActivity(updates) {
+  // The dialog sends one new step: { status, comment, ...extras }.
+  async function addStatusActivity(activity) {
     if (!statusDialog) return;
 
     const index = campaigns.findIndex(
@@ -276,7 +277,7 @@ export default function EditingGoLive() {
 
     // Update the table only after the API succeeds. On failure the error is thrown back
     // to the dialog, which shows a red toast and keeps what the user entered.
-    const saved = await updateEditingGoLiveStatus(campaign.id, updates);
+    const saved = await updateEditingGoLiveStatus(campaign.id, statusDialog.type, activity);
     setCampaigns((current) =>
       current.map((c, i) => (i === index ? ensureHistories({ ...c, ...saved }) : c))
     );

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { DEMO_LOGIN } from "../utils/auth";
+import { BROWSER_MODE, resetLocalData } from "../utils/apiConfig";
 
 export default function Login({ onNavigate, redirectTo = "/" }) {
   const { login } = useAuth();
@@ -109,6 +110,23 @@ export default function Login({ onNavigate, redirectTo = "/" }) {
           <p className="mt-4 text-center text-xs text-slate-400">
             Demo login — {DEMO_LOGIN.email} / {DEMO_LOGIN.password}
           </p>
+
+          {BROWSER_MODE && (
+            <p className="mt-2 text-center text-xs text-slate-400">
+              Demo mode: data is saved in this browser only.{" "}
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!window.confirm("Delete all changes saved in this browser and go back to the sample data?")) return;
+                  await resetLocalData();
+                  window.location.reload();
+                }}
+                className="font-medium text-slate-500 underline hover:text-slate-700"
+              >
+                Reset demo data
+              </button>
+            </p>
+          )}
         </form>
       </div>
     </div>

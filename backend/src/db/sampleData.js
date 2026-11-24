@@ -1,4 +1,5 @@
-// Initial campaign records and shared field-group definitions.
+// Sample records loaded into a new, empty database by seed.js (first start only).
+// Used only by the backend; the frontend reads everything through the API.
 
 export const campaigns = [
   {

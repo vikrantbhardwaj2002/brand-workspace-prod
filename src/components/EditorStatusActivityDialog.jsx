@@ -1,7 +1,8 @@
 
 import React, { useEffect, useMemo, useState } from "react";
-import { currentStage, nextStages, addActivity } from "../utils/workflows";
+import { WORKFLOWS, currentStage, nextStages, addActivity } from "../utils/workflows";
 import { toastError, toastSuccess } from "../utils/toast";
+import SendToField, { useSendTo } from "./SendToField";
 
 const displayDate = (value) => {
   if (!value) return "—";
@@ -86,6 +87,8 @@ export default function EditorStatusActivityDialog({
   const [comment, setComment] = useState("");
   const [error, setError] = useState(""); // form checks only; API results are shown as toasts
   const [saving, setSaving] = useState(false);
+  const sendTo = useSendTo(campaign, workflowKey, status); // "Send to" person for "Sent for approval"
+  const hasSentTo = Boolean(WORKFLOWS[workflowKey]?.sentToKey); // editor: yes, perf: no
 
   const showUrlField = Boolean(config.urlKey);
 
@@ -126,13 +129,14 @@ export default function EditorStatusActivityDialog({
       extra.ads_name = adsName.trim();
     }
 
-    let updates;
     try {
-      updates = addActivity(campaign, workflowKey, {
+      // Same rule check the server runs; shows the problem inline before any API call.
+      addActivity(campaign, workflowKey, {
         to: status,
         comment,
         user: userName,
         roles,
+        sent_to: sendTo.value,
         ...extra,
       });
     } catch (err) {
@@ -147,7 +151,12 @@ export default function EditorStatusActivityDialog({
 
     setSaving(true); // locks every field until the API answers
     try {
-      await onAdd(updates);
+      await onAdd({
+        status,
+        comment: comment.trim(),
+        ...(sendTo.needed ? { sent_to: Number(sendTo.value) } : {}),
+        ...extra,
+      }); // server appends the history row
       setComment(""); // success → reset the form (status resets to the next stage)
       toastSuccess(`${config.title} updated successfully.`);
     } catch (err) {
@@ -215,6 +224,7 @@ export default function EditorStatusActivityDialog({
                     {config.hasDate && (
                       <th className="px-3 py-2.5">{config.dateLabel}</th>
                     )}
+                    {hasSentTo && <th className="px-3 py-2.5">Sent to</th>}
                     <th className="px-3 py-2.5">Created at</th>
                   </tr>
                 </thead>
@@ -223,7 +233,7 @@ export default function EditorStatusActivityDialog({
                   {history.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={config.hasDate ? 5 : 4}
+                        colSpan={4 + (config.hasDate ? 1 : 0) + (hasSentTo ? 1 : 0)}
                         className="px-3 py-4 text-center text-slate-400"
                       >
                         No activity yet.
@@ -253,6 +263,11 @@ export default function EditorStatusActivityDialog({
                         {config.hasDate && (
                           <td className="px-3 py-2.5">
                             {displayDate(entry.per_live_date)}
+                          </td>
+                        )}
+                        {hasSentTo && (
+                          <td className="px-3 py-2.5">
+                            {entry.sent_to || "—"}
                           </td>
                         )}
                         <td className="px-3 py-2.5">
@@ -296,7 +311,7 @@ export default function EditorStatusActivityDialog({
                     </span>
                     <select
                       value={status}
-                      onChange={(e) => setStatus(e.target.value)}
+                      onChange={(e) => { setStatus(e.target.value); setError(""); }}
                       className="h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
                     >
                       {options.map((option) => (
@@ -306,6 +321,8 @@ export default function EditorStatusActivityDialog({
                       ))}
                     </select>
                   </label>
+
+                  <SendToField sendTo={sendTo} />
 
                   {isPerfTeam && (
                     <label className="flex flex-col gap-1.5 sm:col-span-2">

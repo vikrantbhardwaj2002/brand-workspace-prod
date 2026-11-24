@@ -1,0 +1,15 @@
+{
+  "name": "brand-workspace-backend",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Dummy backend for Brand Workspace: Node http + SQLite (node:sqlite), no npm dependencies.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "reset-db": "node -e \"require('node:fs').rmSync('data', { recursive: true, force: true }); console.log('Database deleted; it is re-created with sample data on next start.')\"",
+    "test": "node --test test/"
+  }
+}

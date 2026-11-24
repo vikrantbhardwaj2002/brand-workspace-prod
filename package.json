@@ -5,14 +5,21 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:browser": "vite --mode browser",
+    "backend": "node backend/src/server.js",
+    "backend:test": "node --test backend/test/",
+    "backend:reset-db": "npm --prefix backend run reset-db",
     "build": "vite build",
+    "build:browser": "vite build --mode browser",
     "preview": "vite preview",
-    "deploy": "vite build && cp dist/index.html dist/404.html && gh-pages -d dist",
+    "deploy": "vite build --mode browser && cp dist/index.html dist/404.html && gh-pages -d dist",
+    "deploy:server": "vite build && cp dist/index.html dist/404.html && gh-pages -d dist",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "sql.js": "^1.12.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

@@ -1,0 +1,158 @@
+// First-run sample data. Loads the records in sampleData.js into the ERD tables
+// when the database is empty.
+//
+// Sign-in accounts created here:
+//   admin@yesmadam.com      / admin123   roles: influencer, influencer_lead, admin
+//   lead@yesmadam.com       / demo123    roles: influencer_lead
+//   editorlead@yesmadam.com / demo123    roles: editor_lead
+//   perf@yesmadam.com       / demo123    roles: perf_team
+//   <first.last>@yesmadam.com / demo123  every person named in the sample data
+//                                         (POCs get "influencer", assigned editors get "editor")
+import {
+  campaigns as seedCampaigns,
+  agencies as seedAgencies,
+  metaAdsPerformance as seedMetaAds,
+  serviceCatalog as seedServiceCatalog,
+} from "./sampleData.js";
+import { storedPassword } from "../auth.js";
+
+const SEED_TIME = "2026-01-01T09:00:00+05:30";
+const DEMO_PASSWORD = "demo123";
+export const SAMPLE_PASSWORDS = ["admin123", DEMO_PASSWORD]; // stored in plain text (see auth.js)
+const EDITOR_NAMES = ["Aarav Sharma", "Priya Mehta", "Karan Verma"]; // options in the Edit Campaign dialog
+
+const emailFor = (name) => `${String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, ".").replace(/^\.|\.$/g, "")}@yesmadam.com`;
+const orNull = (value) => (value === "" || value === undefined ? null : value);
+const yesNo = (value) => (value === "Yes" ? 1 : value === "No" ? 0 : null);
+const addDays = (isoDate, days) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(isoDate ?? ""));
+  if (!m) return null;
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + days)).toISOString().slice(0, 10);
+};
+
+export function seed(db) {
+  const audit = (userId, at = SEED_TIME) => [at, userId, at, userId];
+
+  // ── Users and roles ──────────────────────────────────────────────────────
+  const insertUser = db.prepare(`INSERT INTO users (name, email, password_hash, is_active, created_at, created_by, modified_at, modified_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  const insertRole = db.prepare(`INSERT OR IGNORE INTO user_roles (user_id, role, created_at, created_by, modified_at, modified_by)
+    VALUES (?, ?, ?, ?, ?, ?)`);
+  const userIds = new Map(); // lower-case name → id
+
+  const systemId = Number(insertUser.run("System import", "system@yesmadam.com", null, 0, ...audit(null)).lastInsertRowid);
+  db.prepare("UPDATE users SET created_by = ?, modified_by = ? WHERE id = ?").run(systemId, systemId, systemId);
+  userIds.set("system import", systemId);
+
+  const addUser = (name, { email = emailFor(name), password = DEMO_PASSWORD, roles = [] } = {}) => {
+    const key = name.trim().toLowerCase();
+    let id = userIds.get(key);
+    if (!id) {
+      id = Number(insertUser.run(name.trim(), email, storedPassword(password), 1, ...audit(systemId)).lastInsertRowid);
+      userIds.set(key, id);
+    }
+    roles.forEach((role) => insertRole.run(id, role, ...audit(systemId)));
+    return id;
+  };
+
+  addUser("Workspace Admin", { email: "admin@yesmadam.com", password: "admin123", roles: ["influencer", "influencer_lead", "admin"] });
+  addUser("Influencer Lead", { email: "lead@yesmadam.com", roles: ["influencer_lead"] });
+  addUser("Editor Lead", { email: "editorlead@yesmadam.com", roles: ["editor_lead"] });
+  addUser("Perf Team", { email: "perf@yesmadam.com", roles: ["perf_team"] });
+  EDITOR_NAMES.forEach((name) => addUser(name, { roles: ["editor"] }));
+
+  const HISTORY_KEYS = ["approval_history", "editor_status_history", "perf_team_history"];
+  for (const c of seedCampaigns) {
+    if (c.poc) addUser(c.poc, { roles: ["influencer"] });
+    if (c.editor_assigned_to) addUser(c.editor_assigned_to, { roles: ["editor"] });
+    [c.created_by, c.modified_by].forEach((n) => n && addUser(n));
+    HISTORY_KEYS.forEach((key) => (c[key] ?? []).forEach((e) => e.user && addUser(e.user)));
+  }
+  const uid = (name) => (name ? userIds.get(String(name).trim().toLowerCase()) ?? systemId : systemId);
+
+  // ── Categories and services (ids as in sampleData.js) ──────────────
+  const categoryIds = new Map();
+  const insertCategory = db.prepare(`INSERT INTO categories (name, is_active, sort_order, created_at, created_by, modified_at, modified_by)
+    VALUES (?, 1, ?, ?, ?, ?, ?)`);
+  [...new Set(seedServiceCatalog.map((row) => row.category))].forEach((name, index) => {
+    categoryIds.set(name.toLowerCase(), Number(insertCategory.run(name, index + 1, ...audit(systemId)).lastInsertRowid));
+  });
+  const insertService = db.prepare(`INSERT INTO services (id, category_id, service_name, is_active, sort_order, created_at, created_by, modified_at, modified_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  seedServiceCatalog.forEach((row) => {
+    insertService.run(row.id, categoryIds.get(row.category.toLowerCase()), row.service_name, row.is_active ? 1 : 0, row.id, ...audit(systemId));
+  });
+  const serviceId = (category, service) => {
+    if (!category || !service) return null;
+    const found = db.prepare(`SELECT s.id FROM services s JOIN categories c ON c.id = s.category_id
+      WHERE c.name = ? COLLATE NOCASE AND s.service_name = ? COLLATE NOCASE`).get(category, service);
+    return found?.id ?? null;
+  };
+
+  // ── Agencies ─────────────────────────────────────────────────────────────
+  const insertAgency = db.prepare(`INSERT INTO agencies (agency_name, poc, mobile_number, created_at, created_by, modified_at, modified_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  seedAgencies.forEach((a) => insertAgency.run(a.agency_name, a.poc ?? "", a.mobile_number ?? "", a.created_at, uid(a.created_by), a.modified_at, uid(a.modified_by)));
+  const agencyId = (name) => {
+    if (!name || String(name).toLowerCase() === "direct") return null;
+    return db.prepare("SELECT id FROM agencies WHERE agency_name = ? COLLATE NOCASE").get(name)?.id ?? null;
+  };
+
+  // ── Campaigns, their histories and coupon sales ──────────────────────────
+  const insertCampaign = db.prepare(`INSERT INTO influencer_campaigns (
+      id, coupon_code, service_id, agency_id, poc_user_id,
+      influencer_name, platform, profile_url, social_handle, follower_count, mobile, gender, language, city, region, niche,
+      influencer_tier, male_audience_pct, female_audience_pct,
+      date, live_date, end_date, per_live_date, content_type, cohort, video_link, ad_code, ads_name, ad_rights_days,
+      comment_added, influencer_fee, agency_fee, other_cost,
+      editor_assigned_to, editor_assigned_date, editor_assigned_to_remarks, editor_output_url,
+      views, likes, comments, shares, reposts, saves,
+      campaign_status, approval_status, editor_status, perf_team_status,
+      created_at, created_by, modified_at, modified_by)
+    VALUES (${Array(51).fill("?").join(", ")})`);
+  const insertHistory = {
+    approval_history: db.prepare(`INSERT INTO approval_history (campaign_id, status, remarks, created_at, created_by, modified_at, modified_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`),
+    editor_status_history: db.prepare(`INSERT INTO editor_status_history (campaign_id, status, editor_output_url, remarks, created_at, created_by, modified_at, modified_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+    perf_team_history: db.prepare(`INSERT INTO perf_team_history (campaign_id, status, per_live_date, ads_name, remarks, created_at, created_by, modified_at, modified_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  };
+  const insertCouponSale = db.prepare(`INSERT INTO coupon_sales (coupon_code, job_created_at, sale, num_of_orders, coupon_applied, remarks, created_at, created_by, modified_at, modified_by)
+    VALUES (?, ?, 0, ?, ?, 'Seeded total from the sample sheet', ?, ?, ?, ?)`);
+
+  for (const c of seedCampaigns) {
+    insertCampaign.run(
+      c.id, orNull(c.coupon_code), serviceId(c.category, c.services), agencyId(c.agency_source), c.poc ? uid(c.poc) : null,
+      c.influencer_name, c.platform ?? "", c.profile_url ?? "", c.social_handle ?? "", orNull(c.follower_count), c.mobile ?? "",
+      c.gender ?? "", c.language ?? "", c.city ?? "", c.region ?? "", c.niche ?? "",
+      c.influencer_tier ?? "", orNull(c.male_audience_pct), orNull(c.female_audience_pct),
+      c.date ?? "", orNull(c.live_date), addDays(c.live_date, 30), orNull(c.per_live_date), c.content_type ?? "", c.cohort ?? "",
+      c.video_link ?? "", c.ad_code ?? "", c.ads_name ?? "", orNull(c.ad_rights_days),
+      yesNo(c.comment_added), orNull(c.influencer_fee), orNull(c.agency_fee), orNull(c.other_cost),
+      c.editor_assigned_to ? uid(c.editor_assigned_to) : null, orNull(c.editor_assigned_date), c.editor_assigned_to_remarks ?? "", c.editor_output_url ?? "",
+      orNull(c.views), orNull(c.likes), orNull(c.comments), orNull(c.shares), orNull(c.reposts), orNull(c.saves),
+      c.campaign_status || "Pending", c.approval_status || "Pending", c.editor_status || "Pending", c.perf_team_status || "Pending",
+      c.created_at ?? SEED_TIME, uid(c.created_by), c.modified_at ?? SEED_TIME, uid(c.modified_by),
+    );
+    for (const e of c.approval_history ?? []) {
+      insertHistory.approval_history.run(c.id, e.status, e.comment ?? "", ...audit(uid(e.user), e.created_at));
+    }
+    for (const e of c.editor_status_history ?? []) {
+      insertHistory.editor_status_history.run(c.id, e.status, e.editor_output_url ?? "", e.comment ?? "", ...audit(uid(e.user), e.created_at));
+    }
+    for (const e of c.perf_team_history ?? []) {
+      insertHistory.perf_team_history.run(c.id, e.status, orNull(e.per_live_date), e.ads_name ?? "", e.comment ?? "", ...audit(uid(e.user), e.created_at));
+    }
+    if (c.coupon_code && (c.coupons_applied != null || c.coupons_redeemed != null)) {
+      insertCouponSale.run(c.coupon_code, orNull(c.live_date), Number(c.coupons_redeemed) || 0, Number(c.coupons_applied) || 0, ...audit(systemId));
+    }
+  }
+
+  // ── Meta Ads (influencer name, live date and video link come from the campaign) ──
+  const insertMeta = db.prepare(`INSERT INTO meta_ads_performance (campaign_id, platform, perf_live_date, spends, ctr, cpv, cpi, cpr, cpla,
+      hook_pct, hold_pct, vtr25, vtr50, vtr100, created_at, created_by, modified_at, modified_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  seedMetaAds.forEach((r) => insertMeta.run(r.campaign_id, r.platform ?? "", orNull(r.perf_live_date), r.spends, r.ctr, r.cpv, r.cpi, r.cpr, r.cpla,
+    r.hook_pct, r.hold_pct, r.vtr25, r.vtr50, r.vtr100, ...audit(systemId)));
+}
