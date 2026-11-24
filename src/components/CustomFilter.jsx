@@ -54,28 +54,28 @@ const yearOf = (c) => dateParts(c.date).year;
 const monthOf = (c) => dateParts(c.date).month;
 
 const styles = String.raw`
-.custom-filter .filter-panel{background:#fff;border:1px solid var(--line,#e3e9eb);border-radius:13px;box-shadow:var(--shadow,0 4px 18px rgba(31,49,57,.05));padding:17px;margin-bottom:20px}
+.custom-filter .filter-panel{background:#fff;border:1px solid var(--line,#e8e5f2);border-radius:13px;box-shadow:var(--shadow,0 4px 18px rgba(37,33,58,.05));padding:17px;margin-bottom:20px}
 .custom-filter .filter-title{font-size:12px;font-weight:700;color:#1f2937;margin-bottom:13px;display:flex;justify-content:space-between;align-items:center;gap:10px}
 .custom-filter .filter-grid{display:grid;grid-template-columns:1fr 1fr 1fr 1.45fr 1.45fr;gap:11px}
 .custom-filter .field{min-width:0}
 .custom-filter label{display:block;font-size:10px;font-weight:650;color:#647087;margin-bottom:6px}
-.custom-filter input{width:100%;min-height:38px;border:1px solid #dfe4ed;border-radius:8px;background:#fff;padding:8px 10px;color:var(--text,#263d48);font:inherit;font-size:11px;outline:none;min-width:0}
+.custom-filter input{width:100%;min-height:38px;border:1px solid #dfe4ed;border-radius:8px;background:#fff;padding:8px 10px;color:var(--text,#2b2640);font:inherit;font-size:11px;outline:none;min-width:0}
 .custom-filter input:focus{border-color:#8da2f2;box-shadow:0 0 0 3px rgba(73,105,216,.09)}
 .custom-filter input::placeholder{color:#a0a8b7}
 .custom-filter .result-count{font-size:11px;color:#6b7280;font-weight:600}
 .custom-filter .multi-select{position:relative}
 .custom-filter .multi-select details{position:relative}
-.custom-filter .multi-select summary{height:38px;display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid #dfe4ed;border-radius:8px;padding:8px 10px;background:#fff;font-size:11px;color:var(--text,#263d48);cursor:pointer;list-style:none;white-space:nowrap;overflow:hidden}
+.custom-filter .multi-select summary{height:38px;display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid #dfe4ed;border-radius:8px;padding:8px 10px;background:#fff;font-size:11px;color:var(--text,#2b2640);cursor:pointer;list-style:none;white-space:nowrap;overflow:hidden}
 .custom-filter .multi-select summary::-webkit-details-marker{display:none}
 .custom-filter .multi-select summary:after{content:'▾';color:#748098}
 .custom-filter .multi-select details[open] summary{border-color:#94a3b8;background:#f8fafc}
 .custom-filter .multi-select .selected-count{color:#334155;font-weight:700}
-.custom-filter .multi-menu{position:absolute;z-index:8;top:43px;left:0;min-width:210px;width:max-content;max-width:min(300px,85vw);max-height:260px;overflow:auto;padding:8px;background:#fff;border:1px solid var(--line,#e3e9eb);border-radius:10px;box-shadow:0 12px 34px rgba(20,30,55,.14)}
+.custom-filter .multi-menu{position:absolute;z-index:8;top:43px;left:0;min-width:210px;width:max-content;max-width:min(300px,85vw);max-height:260px;overflow:auto;padding:8px;background:#fff;border:1px solid var(--line,#e8e5f2);border-radius:10px;box-shadow:0 12px 34px rgba(20,30,55,.14)}
 .custom-filter .multi-menu label{display:flex;align-items:center;gap:8px;padding:8px 7px;margin:0;border-radius:6px;color:#3c465a;font-size:11px;font-weight:500;cursor:pointer}
 .custom-filter .multi-menu label:hover{background:#f5f7fb}
-.custom-filter .multi-menu input{width:14px;min-height:14px;height:14px;margin:0;accent-color:var(--accent,#3e6878)}
-.custom-filter .multi-menu .multi-all{border-bottom:1px solid var(--line,#e3e9eb);margin-bottom:5px;padding-bottom:10px;font-weight:700}
-.custom-filter .more-filters{border-top:1px solid var(--line,#e3e9eb);margin-top:14px;padding-top:12px}
+.custom-filter .multi-menu input{width:14px;min-height:14px;height:14px;margin:0;accent-color:var(--accent,#7048e8)}
+.custom-filter .multi-menu .multi-all{border-bottom:1px solid var(--line,#e8e5f2);margin-bottom:5px;padding-bottom:10px;font-weight:700}
+.custom-filter .more-filters{border-top:1px solid var(--line,#e8e5f2);margin-top:14px;padding-top:12px}
 .custom-filter .more-filters summary{font-size:11px;color:#4f61a2;font-weight:650;cursor:pointer;list-style:none;user-select:none}
 .custom-filter .more-filters summary::-webkit-details-marker{display:none}
 .custom-filter .more-filters summary:after{content:'＋';float:right;font-size:14px}
@@ -106,7 +106,7 @@ function MultiSelect({ label, allLabel, options, selected, onToggle, onClear }) 
             <label className="multi-all">
               <input type="checkbox" checked={selected.length === 0} onChange={onClear} /> {allLabel}
             </label>
-            {options.length === 0 && <label style={{ color: "#9aa3aa" }}>No options</label>}
+            {options.length === 0 && <label style={{ color: "#8a849c" }}>No options</label>}
             {options.map((o) => (
               <label key={o.value}>
                 <input type="checkbox" checked={selected.includes(o.value)} onChange={() => onToggle(o.value)} /> {o.label}

@@ -266,15 +266,15 @@ function buildViewApi(views, activeViewId) {
  * ------------------------------------------------------------------ */
 const styles = String.raw`
 .view-configuration{
-  --line:#e3e9eb;--accent:#3e6878;--muted:#74818a;--green:#19765c;--red:#ad514e;
-  --shadow:0 4px 18px rgba(31,49,57,.045);
+  --line:#e8e5f2;--accent:#7048e8;--muted:#6e6880;--green:#19765c;--red:#ad514e;
+  --shadow:0 4px 18px rgba(37,33,58,.045);
 }
 /* ---- Toolbar ---- */
 .view-configuration .vc-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:12px 14px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
 .view-configuration .vc-toolbar-left{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .view-configuration .vc-toolbar-left label{font-size:11px;font-weight:650;color:#4b5563}
-.view-configuration .vc-toolbar select{font:inherit;font-size:12px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:#263d48;min-width:180px}
-.view-configuration .vc-toolbar select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(62,104,120,.15)}
+.view-configuration .vc-toolbar select{font:inherit;font-size:12px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:#2b2640;min-width:180px}
+.view-configuration .vc-toolbar select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(112,72,232,.15)}
 .view-configuration .vc-toolbar-actions{display:flex;gap:8px;flex-wrap:wrap}
 .view-configuration .vc-toolbar button{border:0;border-radius:7px;padding:8px 12px;font:inherit;font-size:11px;font-weight:650;cursor:pointer;background:#f3f4f6;color:#374151}
 .view-configuration .vc-toolbar button:hover{background:#e5e7eb}
@@ -283,11 +283,11 @@ const styles = String.raw`
 
 /* ---- Modal shell ---- */
 .view-configuration .vc-backdrop{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(20,27,43,.48)}
-.view-configuration .vc-dialog{width:min(680px,100%);max-height:92dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:#fff;border:1px solid var(--line);border-radius:15px;box-shadow:0 24px 80px rgba(12,22,45,.25);color:#263d48}
+.view-configuration .vc-dialog{width:min(680px,100%);max-height:92dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:#fff;border:1px solid var(--line);border-radius:15px;box-shadow:0 24px 80px rgba(12,22,45,.25);color:#2b2640}
 .view-configuration .vc-dialog *{box-sizing:border-box}
 .view-configuration .vc-dialog-form{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden}
 .view-configuration .vc-dialog-head{flex:0 0 auto;display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 21px;border-bottom:1px solid var(--line)}
-.view-configuration .vc-dialog-head h2{margin:0;font-size:16px;font-weight:750;color:#202d36;line-height:1.35}
+.view-configuration .vc-dialog-head h2{margin:0;font-size:16px;font-weight:750;color:#25213a;line-height:1.35}
 .view-configuration .vc-dialog-head p{margin:5px 0 0;font-size:11px;color:var(--muted);line-height:1.5}
 .view-configuration .vc-icon-btn{flex:0 0 auto;width:32px;height:32px;padding:0;display:flex;align-items:center;justify-content:center;font-size:20px;line-height:1;border-radius:8px;background:#f3f4f6;color:#4b5563;border:0;cursor:pointer}
 .view-configuration .vc-icon-btn:hover{background:#e5e7eb}
@@ -296,11 +296,11 @@ const styles = String.raw`
 .view-configuration .vc-dialog-foot-note{font-size:10px;color:var(--muted)}
 .view-configuration .vc-dialog-actions{display:flex;gap:10px;align-items:center}
 .view-configuration .vc-form-section{margin:0 0 18px}
-.view-configuration .vc-form-section>h3{margin:0 0 10px;font-size:12px;font-weight:700;color:#202d36}
+.view-configuration .vc-form-section>h3{margin:0 0 10px;font-size:12px;font-weight:700;color:#25213a}
 .view-configuration .vc-field{display:flex;flex-direction:column;gap:6px}
 .view-configuration .vc-field label{font-size:11px;font-weight:650;color:#4b5563}
-.view-configuration .vc-field input,.view-configuration .vc-field select,.view-configuration .vc-field textarea{width:100%;padding:9px 11px;font:inherit;font-size:12px;color:#263d48;background:#fff;border:1px solid var(--line);border-radius:8px}
-.view-configuration .vc-field input:focus,.view-configuration .vc-field select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(62,104,120,.15)}
+.view-configuration .vc-field input,.view-configuration .vc-field select,.view-configuration .vc-field textarea{width:100%;padding:9px 11px;font:inherit;font-size:12px;color:#2b2640;background:#fff;border:1px solid var(--line);border-radius:8px}
+.view-configuration .vc-field input:focus,.view-configuration .vc-field select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(112,72,232,.15)}
 
 /* ---- Buttons ---- */
 .view-configuration .vc-btn{border:0;border-radius:7px;padding:9px 13px;font:inherit;font-size:11px;font-weight:650;cursor:pointer}
@@ -315,7 +315,7 @@ const styles = String.raw`
 /* ---- Column dialog ---- */
 .view-configuration .vc-column-tip{font-size:10px;color:var(--muted);margin:0 0 12px;line-height:1.5}
 .view-configuration .vc-fixed-strip{display:flex;gap:8px;flex-wrap:wrap}
-.view-configuration .vc-fixed-strip span{padding:8px 10px;border:1px solid #d8e5e8;background:#f2f7f8;color:#365b68;border-radius:8px;font-size:10px;font-weight:700}
+.view-configuration .vc-fixed-strip span{padding:8px 10px;border:1px solid #e3e0ee;background:#f7f5fc;color:#5f3dc4;border-radius:8px;font-size:10px;font-weight:700}
 .view-configuration .vc-column-list{display:flex;flex-direction:column;gap:7px;margin-top:6px}
 .view-configuration .vc-column-item{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:9px;padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:#fff}
 .view-configuration .vc-column-item.dragging{opacity:.45;border-color:#8da2f2;background:#f5f7ff}
@@ -329,23 +329,23 @@ const styles = String.raw`
 /* ---- Custom metric builder ---- */
 .view-configuration .vc-muted-inline{font-size:10px;color:var(--muted);font-weight:500}
 .view-configuration .vc-metric-help{font-size:10px;color:var(--muted);line-height:1.5;margin:7px 0 13px}
-.view-configuration .vc-custom-metric-editor{border:1px solid #e6edef;background:#fbfdfd;border-radius:10px;padding:13px}
+.view-configuration .vc-custom-metric-editor{border:1px solid #e8e5f2;background:#fcfbff;border-radius:10px;padding:13px}
 .view-configuration .vc-custom-metric-fields{display:grid;grid-template-columns:minmax(150px,.8fr) minmax(240px,1.8fr);gap:11px;align-items:end}
 .view-configuration .vc-custom-metric-fields input{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
 .view-configuration .vc-custom-metric-fields #vc-metric-name{font-family:inherit}
-.view-configuration .vc-available-fields{font-size:10px;line-height:1.8;color:#71818a;margin-top:10px}
-.view-configuration .vc-available-fields strong{color:#50636c}
-.view-configuration .vc-available-fields code{display:inline-block;background:#eef3f4;color:#345765;padding:2px 5px;border-radius:4px;margin:1px 2px;font-size:10px}
+.view-configuration .vc-available-fields{font-size:10px;line-height:1.8;color:#6e6880;margin-top:10px}
+.view-configuration .vc-available-fields strong{color:#5b5470}
+.view-configuration .vc-available-fields code{display:inline-block;background:#f1eefa;color:#5f3dc4;padding:2px 5px;border-radius:4px;margin:1px 2px;font-size:10px}
 .view-configuration .vc-formula-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
 .view-configuration .vc-formula-validation{font-size:10px;color:var(--muted);line-height:1.45}
 .view-configuration .vc-formula-validation.valid{color:var(--green);font-weight:700}
 .view-configuration .vc-formula-validation.invalid{color:var(--red);font-weight:700}
-.view-configuration .vc-formula-preview{margin-top:10px;padding:9px 11px;border:1px dashed #d7e2e5;border-radius:8px;background:#f8fbfb;color:#45616b;font:11px ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+.view-configuration .vc-formula-preview{margin-top:10px;padding:9px 11px;border:1px dashed #e3e0ee;border-radius:8px;background:#faf9fe;color:#5b5470;font:11px ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
 .view-configuration .vc-metric-add-row{display:flex;justify-content:flex-end;margin-top:10px}
 .view-configuration .vc-pending-metric-list{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
-.view-configuration .vc-metric-chip{display:inline-flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid #dbe5e7;border-radius:8px;background:#f5f9f9;color:#365866;font-size:10px}
-.view-configuration .vc-metric-chip button{padding:0 2px;background:transparent;color:#8a969b;font-size:14px;line-height:1;border:0;cursor:pointer}
-.view-configuration .vc-metric-empty{font-size:10px;color:#9aa3aa}
+.view-configuration .vc-metric-chip{display:inline-flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid #e3e0ee;border-radius:8px;background:#f7f5fc;color:#5f3dc4;font-size:10px}
+.view-configuration .vc-metric-chip button{padding:0 2px;background:transparent;color:#8a849c;font-size:14px;line-height:1;border:0;cursor:pointer}
+.view-configuration .vc-metric-empty{font-size:10px;color:#8a849c}
 
 /* ---- Toast ---- */
 .view-configuration .vc-toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:60;background:#20283a;color:#fff;border-radius:9px;padding:11px 15px;font-size:11px;box-shadow:var(--shadow);max-width:calc(100vw - 24px);text-align:center}
@@ -889,7 +889,7 @@ export default function ViewConfiguration() {
                     ) : (
                       pendingMetrics.map((m) => (
                         <span key={m.key} className="vc-metric-chip">
-                          {m.name} <span style={{ color: "#86969b" }}>{m.formula}</span>
+                          {m.name} <span style={{ color: "#8a849c" }}>{m.formula}</span>
                           <button
                             type="button"
                             aria-label={`Remove ${m.name}`}

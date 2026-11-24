@@ -406,7 +406,7 @@ export default function AddInfluencerCampaign({ onNavigate }) {
             key={section.id}
             id={section.id}
             aria-labelledby={`${section.id}-title`}
-            className="relative scroll-mt-5 overflow-visible rounded-xl border border-slate-200 bg-white shadow-[0_3px_14px_rgba(31,49,57,0.025)]"
+            className="relative scroll-mt-5 overflow-visible rounded-xl border border-slate-200 bg-white shadow-[0_3px_14px_rgba(37,33,58,0.025)]"
           >
             <div className="flex items-start gap-3 border-b border-slate-100 px-4 py-4 sm:px-5">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-[10px] font-extrabold text-brand-700 ring-1 ring-inset ring-brand-100">

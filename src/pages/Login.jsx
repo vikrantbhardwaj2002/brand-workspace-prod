@@ -40,7 +40,7 @@ export default function Login({ onNavigate, redirectTo = "/" }) {
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10 font-sans text-ink-800">
       <div className="w-full max-w-[400px]">
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-slate-900 text-lg font-bold text-white">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-brand-600 text-lg font-bold text-white">
             BW
           </div>
           <h1 className="text-xl font-bold tracking-[-0.3px] text-slate-800">Brand Workspace</h1>
@@ -102,7 +102,7 @@ export default function Login({ onNavigate, redirectTo = "/" }) {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+            className="w-full rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {submitting ? "Signing in…" : "Sign in"}
           </button>

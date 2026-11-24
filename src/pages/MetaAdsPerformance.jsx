@@ -157,7 +157,7 @@ export default function MetaAdsPerformance() {
       {error && <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] leading-relaxed text-rose-700" role="alert">{error}</div>}
 
       {/* Filters */}
-      <section className="mb-4 overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(31,49,57,0.035)]">
+      <section className="mb-4 overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(37,33,58,0.035)]">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-[14px] sm:px-5">
           <div className="text-[13px] font-bold text-slate-700">Filters</div>
           <div className="flex items-center gap-3">
@@ -206,7 +206,7 @@ export default function MetaAdsPerformance() {
       </section>
 
       {/* Table */}
-      <section className="overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(31,49,57,0.035)]">
+      <section className="overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(37,33,58,0.035)]">
         {loading ? (
           <div className="px-5 py-6 text-center text-[11px] text-slate-500">Loading Meta Ads performance…</div>
         ) : filteredRows.length === 0 ? (

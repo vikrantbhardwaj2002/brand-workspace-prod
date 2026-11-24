@@ -29,9 +29,9 @@ button:focus-visible,a:focus-visible{outline:3px solid rgba(71,85,105,.2);outlin
 .campaignTable-component .result-count{font-size:11px;color:#6b7280}
 .campaignTable-component .table-wrap{overflow:auto;max-height:570px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y}
 .campaignTable-component .data-table{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;font-size:10.5px}
-.campaignTable-component .data-table th{position:sticky;top:0;background:#e8eef5;color:#374151;font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;text-align:left;padding:10px 12px;white-space:normal;vertical-align:middle;z-index:2;border-top:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb}
+.campaignTable-component .data-table th{position:sticky;top:0;background:#efebfa;color:#374151;font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;text-align:left;padding:10px 12px;white-space:normal;vertical-align:middle;z-index:2;border-top:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb}
 .campaignTable-component .data-table th .th-label{display:inline-block;white-space:normal;overflow-wrap:normal;word-break:normal;hyphens:none;min-width:56px;max-width:120px;line-height:1.35}
-.campaignTable-component .data-table td{padding:12px;border-bottom:1px solid #edf0f2;white-space:nowrap;color:#374151;font-variant-numeric:tabular-nums;background:#fff}
+.campaignTable-component .data-table td{padding:12px;border-bottom:1px solid #f1eff7;white-space:nowrap;color:#374151;font-variant-numeric:tabular-nums;background:#fff}
 .campaignTable-component .data-table tbody tr:hover td{background:#f9fafb}
 
 /* Keep ID and Influencer Name fixed while scrolling */
@@ -64,11 +64,11 @@ button:focus-visible,a:focus-visible{outline:3px solid rgba(71,85,105,.2);outlin
 .campaignTable-component .data-table td:first-child,
 .campaignTable-component .data-table td:nth-child(2){z-index:3;background:#fff}
 .campaignTable-component .data-table th:first-child,
-.campaignTable-component .data-table th:nth-child(2){z-index:5;background:#e4eee8}
+.campaignTable-component .data-table th:nth-child(2){z-index:5;background:#e5defa}
 .campaignTable-component .data-table tbody tr:hover td:first-child,
 .campaignTable-component .data-table tbody tr:hover td:nth-child(2){background:#f9fafb}
 
-.campaignTable-component .id-edit-trigger{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;padding:0;border:0;border-radius:0;background:none;color:#315e68;text-align:left;font-size:10.5px;font-weight:750;line-height:1.35;cursor:pointer}
+.campaignTable-component .id-edit-trigger{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;padding:0;border:0;border-radius:0;background:none;color:#5f3dc4;text-align:left;font-size:10.5px;font-weight:750;line-height:1.35;cursor:pointer}
 .campaignTable-component .id-edit-trigger:hover{text-decoration:underline;color:#1f2937}
 .campaignTable-component .person-link{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;padding:0;border:0;border-radius:0;background:none;color:#1f2937;text-align:left;font-size:11px;font-weight:700;line-height:1.3;text-decoration:none;cursor:pointer}
 .campaignTable-component .person-link:hover{color:#111827;text-decoration:underline}

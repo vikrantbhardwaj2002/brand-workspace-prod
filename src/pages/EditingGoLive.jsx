@@ -319,7 +319,7 @@ export default function EditingGoLive() {
       )}
 
       {/* Filters */}
-      <section className="mb-4 overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(31,49,57,0.035)]">
+      <section className="mb-4 overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(37,33,58,0.035)]">
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-[14px] sm:px-5">
           <div className="text-[13px] font-bold text-slate-700">
@@ -447,7 +447,7 @@ export default function EditingGoLive() {
       {/* KPIs */}
       <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
 
-        <div className="rounded-[14px] border border-slate-200 bg-white p-4 shadow-[0_4px_18px_rgba(31,49,57,0.035)] sm:p-5">
+        <div className="rounded-[14px] border border-slate-200 bg-white p-4 shadow-[0_4px_18px_rgba(37,33,58,0.035)] sm:p-5">
           <div className="flex items-center gap-2">
             <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
             <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500">
@@ -464,7 +464,7 @@ export default function EditingGoLive() {
           </div>
         </div>
 
-        <div className="rounded-[14px] border border-slate-200 bg-white p-4 shadow-[0_4px_18px_rgba(31,49,57,0.035)] sm:p-5">
+        <div className="rounded-[14px] border border-slate-200 bg-white p-4 shadow-[0_4px_18px_rgba(37,33,58,0.035)] sm:p-5">
           <div className="flex items-center gap-2">
             <span className="inline-block h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
             <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500">
@@ -484,7 +484,7 @@ export default function EditingGoLive() {
       </div>
 
       {/* Campaign Table */}
-      <section className="overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(31,49,57,0.035)]">
+      <section className="overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(37,33,58,0.035)]">
 
         {loading ? (
           <div className="px-5 py-6 text-center text-[11px] text-slate-500">
@@ -498,7 +498,7 @@ export default function EditingGoLive() {
           <div className="overflow-x-auto">
             <table className="w-max min-w-full border-collapse whitespace-nowrap text-center text-[11px] [&_thead_th]:whitespace-normal [&_thead_th]:align-middle [&_thead_th]:break-normal [&_thead_th]:min-w-[96px] [&_thead_th]:leading-[1.35]">
               <thead>
-                <tr className="bg-[#e8eef5] text-[9.5px] font-semibold uppercase tracking-[0.04em] text-[#374151]">
+                <tr className="bg-[#efebfa] text-[9.5px] font-semibold uppercase tracking-[0.04em] text-[#374151]">
                   <th className="px-4 py-2.5">Campaign ID</th>
                   <th className="px-4 py-2.5">Influencer Name</th>
                   <th className="px-4 py-2.5">Editor Assigned To</th>

@@ -137,7 +137,7 @@ export default function CategoriesServices() {
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
           {/* Categories */}
-          <section className="overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(31,49,57,0.035)]">
+          <section className="overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(37,33,58,0.035)]">
             <div className="border-b border-slate-100 px-4 py-4">
               <div className="text-[13px] font-bold text-slate-700">Categories</div>
               <div className="mt-1 text-[10px] text-slate-500">{categories.length} {categories.length === 1 ? "category" : "categories"}</div>
@@ -162,7 +162,7 @@ export default function CategoriesServices() {
           </section>
 
           {/* Services */}
-          <section className="min-w-0 overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(31,49,57,0.035)]">
+          <section className="min-w-0 overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(37,33,58,0.035)]">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-4 sm:px-5">
               <div>
                 <div className="text-[13px] font-bold text-slate-700">{selectedCategory ? `Services in ${selectedCategory.name}` : "All services"}</div>
