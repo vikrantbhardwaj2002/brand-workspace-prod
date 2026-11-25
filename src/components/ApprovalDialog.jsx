@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { WORKFLOWS, currentStage, nextStages, addActivity } from "../utils/workflows";
 import { toastError, toastSuccess } from "../utils/toast";
 import SendToField, { useSendTo } from "./SendToField";
+import StageFields, { useStageFields } from "./StageFields";
 
 
 const WORKFLOW_KEY = "approval";
@@ -10,6 +11,7 @@ const WORKFLOW_KEY = "approval";
 function badgeClass(status) {
   switch (String(status ?? "").toLowerCase()) {
     case "approved":          return "bg-emerald-50 text-emerald-700 ring-emerald-200";
+    case "live":              return "bg-green-100 text-green-800 ring-green-300";
     case "pending":           return "bg-amber-50 text-amber-700 ring-amber-200";
     case "sent for approval": return "bg-blue-50 text-blue-700 ring-blue-200";
     case "changes requested": return "bg-orange-50 text-orange-700 ring-orange-200";
@@ -44,6 +46,7 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
   const [saving, setSaving] = useState(false);
 
   const sendTo = useSendTo(campaign, workflowKey, status); // "Send to" person for "Sent for approval"
+  const stageFields = useStageFields(campaign, workflowKey, status); // "Live": Live date + Video link
 
   useEffect(() => { setStatus(options[0] ?? ""); }, [options]);
   useEffect(() => {
@@ -60,7 +63,8 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
     setError("");
     try {
       // Same rule check the server runs; shows the problem inline before any API call.
-      addActivity(campaign, workflowKey, { to: status, comment, user: user?.name || "User", roles, sent_to: sendTo.value });
+      // (also checks the stage fields, e.g. Live date + Video link for "Live")
+      addActivity(campaign, workflowKey, { to: status, comment, user: user?.name || "User", roles, sent_to: sendTo.value, ...stageFields.values });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add activity."); // form check, no API call made
       return;
@@ -71,7 +75,8 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
         status,
         comment: comment.trim(),
         ...(sendTo.needed ? { sent_to: Number(sendTo.value) } : {}),
-      }); // server appends the history row
+        ...stageFields.values, // e.g. "Live": live_date + video_link — saved by the server with the step
+      });
       setComment(""); // success → reset the form (status resets to the next stage)
       toastSuccess("Approval activity added successfully.");
     } catch (err) {
@@ -157,6 +162,7 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
                     </select>
                   </label>
                   <SendToField sendTo={sendTo} />
+                  <StageFields stageFields={stageFields} onChange={() => setError("")} />
                 </div>
                 <label className="mt-3 flex flex-col gap-1.5">
                   <span className="text-[10px] font-bold text-slate-600">Comment <span className="text-rose-500">*</span></span>

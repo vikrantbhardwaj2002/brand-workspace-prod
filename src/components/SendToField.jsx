@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { getUsersWithRoles } from "../utils/api";
 import { WORKFLOWS, sendToOptions, sendToRoles } from "../utils/workflows";
 
-// "Send to" for stages marked `sendTo` in workflows.js (e.g. "Sent for approval").
+// "Send to" for stages with `fields: ["sent_to"]` in workflows.js (e.g. "Sent for approval").
 // Who can be picked comes from workflows.js: people with one of that stage's `by` roles.
 //
 //   const sendTo = useSendTo(campaign, workflowKey, status);

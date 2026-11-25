@@ -66,7 +66,6 @@ const STATIC_OPTIONS = {
   gender: ["Male", "Female", "Other"],
   influencer_tier: ["Nano", "Mid", "Micro", "Macro", "Mega"],
   agency_source: ["Direct", "Blue Jelly", "Dot7media", "Blubox"],
-  campaign_status: ["Pending", "Locked", "Live", "Rejected", "Dropped"],
   comment_added: ["Yes", "No"],
   editor_assigned_to: ["Unassigned", "Aarav Sharma", "Priya Mehta", "Karan Verma"],
 };
@@ -83,7 +82,7 @@ const GROUPS = [
   },
   {
     title: "Campaign Details",
-    fields: ["live_date", "video_link", "campaign_status", "editor_assigned_to", "editor_assigned_to_remarks", "ad_code", "ad_rights_days", "coupon_code", "comment_added"],
+    fields: ["live_date", "video_link", "editor_assigned_to", "editor_assigned_to_remarks", "ad_code", "ad_rights_days", "coupon_code", "comment_added"],
   },
   { title: "Performance", fields: ["views", "likes", "comments", "shares", "reposts", "saves", "total_engagement"] },
 ];
@@ -94,7 +93,7 @@ const LABELS = {
   mobile: "Mobile", gender: "Gender", language: "Language", niche: "Niche",
   influencer_tier: "Influencer Tier", agency_source: "Agency Source", content_type: "Content Type",
   category: "Category", services: "Services", cohort: "Cohort", live_date: "Live Date",
-  video_link: "Video Link", campaign_status: "Campaign Status", editor_assigned_to: "Editor Assigned To",
+  video_link: "Video Link", editor_assigned_to: "Editor Assigned To",
   editor_assigned_to_remarks: "Editor Assigned To Remarks",
   ad_code: "AD Code", ad_rights_days: "Ads Rights (Days)", coupon_code: "Coupon Code",
   comment_added: "Comment Added?", influencer_fee: "Influencer Fee", agency_fee: "Agency Fee",

@@ -19,7 +19,6 @@ const FIELDS = [
   { id: "poc", label: "POC" },
   { id: "views", label: "Views", numeric: true },
   { id: "total_engagement", label: "Engagement", numeric: true },
-  { id: "campaign_status", label: "Campaign status" },
   { id: "approval_status", label: "Approval status" },
   { id: "platform", label: "Platform" },
   { id: "region", label: "Region" },
@@ -660,7 +659,6 @@ export default function ViewConfiguration() {
       if (id === "influencer_name") return c.influencer_name || "";
       if (id === "live_date") return c.live_date || "";
       if (id === "category_services") return [c.category, c.services].filter(Boolean).join(" / ");
-      if (id === "campaign_status") return c.campaign_status || "";
       if (id === "approval_status") return currentApproval(c) || "";
       const metric = entries.find((x) => x.id === id && x.kind === "metric");
       if (metric) { const v = calculateFormula(c, metric.formula); return v === null ? "" : v; }

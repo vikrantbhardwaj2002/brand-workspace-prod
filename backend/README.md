@@ -63,6 +63,8 @@ the frontend shows `message` in the red toast.
 | | `GET /services` | → active `{ id, category, service_name, is_active }[]` |
 | Editing & Go-Live | `GET /editing-go-live` | → rows with only the columns that page shows |
 | | `POST /editing-go-live/:id/activities` | same as above, `workflow` must be `editor` or `perf` → row |
+| Pipeline Summary | `GET /pipeline-summary` | → one slim row per campaign: statuses, "Send to" names, editor, amount, since date and times sent back per workflow, approved date, dropped after approval. No histories or personal fields |
+| | `GET /pipeline-summary/:id` | → one campaign's statuses + histories for the approval / editor / perf dialogs (no personal fields) |
 | Meta Ads | `GET /meta-ads` | → rows (view only) |
 | Add Campaign | `POST /campaigns` | campaign fields → `201 Campaign` |
 | Agencies | `GET /agencies` · `POST /agencies` · `PATCH /agencies/:id` | `{ agency_name, poc, mobile_number }` |
@@ -76,10 +78,10 @@ Saved views on Home are frontend-only config (`src/utils/savedViews.js`) — no 
 
 **Create campaign** (`POST /campaigns`, `services/campaigns.js → createCampaign`)
 - Influencer Name required. POC = the signed-in user (the form's value is ignored).
-- `campaign_status = Pending`.
-- Approval, editor and perf team: insert the first `Pending` row into `approval_history`,
-  `editor_status_history`, `perf_team_history` **and** set `approval_status`, `editor_status`,
-  `perf_team_status` on the campaign — in one transaction.
+- Approval and editor: insert the first `Pending` row into `approval_history` and
+  `editor_status_history` **and** set `approval_status`, `editor_status` on the campaign — in one
+  transaction. Perf team gets **nothing yet**: `perf_team_status` stays `NULL` with no
+  `perf_team_history` until editor status is Closed (see below).
 - `end_date = live_date + 30 days`. Audit fields = now / signed-in user.
 
 **Edit campaign** (`PATCH /campaigns/:id`)
@@ -87,20 +89,34 @@ Saved views on Home are frontend-only config (`src/utils/savedViews.js`) — no 
   in the body are ignored — statuses change **only** through activities.
 
 **Workflow activity** (`POST …/activities`, `addCampaignActivity`)
+0. The workflow must be open: **perf only after editor status is Closed** → else **403**
+   (admin included).
 1. The signed-in user's roles must allow moving from the current stage to `status` → else **403**.
 2. Comment required; a campaign can be **Approved only once** → else **400**.
+   Stages list their required inputs as `fields` in workflows.js; they come in the same request
+   → else **400**, and are saved in the same transaction as the step:
+   - `fields: ["sent_to"]` (**Sent for approval**, approval and editor) → a person with the stage's
+     role, saved on the history row and the campaign's `*_sent_to` column.
+   - `fields: ["live_date", "video_link"]` (approval **Live**) → saved on the campaign
+     (`live_date` YYYY-MM-DD, `end_date = live_date + 30 days`).
 3. One transaction: insert the history row (who = signed-in user, comment → `remarks`) and set the
    campaign's status column — so the status always equals the last history row.
    Editor steps also save `editor_output_url`; perf steps save `per_live_date` and `ads_name`.
+4. Same transaction: editor → **Closed** starts perf — `perf_team_status = 'Pending'` plus its first
+   `perf_team_history` row (by the same user, "Editing closed – ready for perf team").
+   Editor → **Dropped** starts nothing: perf stays `NULL` and blocked for good.
 
 The stages and who may act at each one live in **`src/utils/workflows.js`** — the same file the
 frontend uses, so the UI and the server can never disagree:
 
 ```
 APPROVAL   Pending →(influencer) Sent for approval →(influencer_lead) Approved / Changes Requested / Rejected / Dropped
+           Approved (= "Locked") →(influencer) Live / Dropped   — Live = the influencer's post is live
 EDITOR     Pending →(editor) WIP →(editor) Sent for approval →(editor_lead) Closed / Changes Requested / WIP / Dropped
-PERF TEAM  Pending →(perf_team) Live / Rejected / Dropped
-admin can act at every stage.
+PERF TEAM  (starts only when EDITOR is Closed)  Pending →(perf_team) Live / Rejected / Dropped
+           Live → Dropped · Rejected → Pending / Dropped · Dropped is final
+           EDITOR Dropped → perf never starts (shown as "Not applicable")
+admin can act at every stage of an open workflow.
 ```
 
 **Validation** — unknown category/service, agency or editor → 400 · service required when a

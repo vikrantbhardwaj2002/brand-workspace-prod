@@ -1,0 +1,1046 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  getPipelineSummary,
+  getPipelineCampaign,
+  addCampaignActivity,
+} from "../utils/api";
+import { useAuth } from "../context/AuthContext";
+import { dateParts } from "../utils/dateParts";
+import {
+  STATUS_GROUPS,
+  STATUS_DIALOG_CONFIG,
+  statusGroup,
+  isApproved,
+  isLive,
+  isAdsLive,
+  inApprovalPipeline,
+} from "../utils/workflows";
+import ApprovalDialog from "../components/ApprovalDialog";
+import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
+
+/*
+ * Pipeline Summary — where every campaign stands in approval, editor and perf, and who acts next.
+ * Data: GET /pipeline-summary (one slim row per campaign). Filtering and totals happen here, so
+ * changing a filter never calls the API. Which statuses each count includes comes from
+ * workflows.js (STATUS_GROUPS and the is… helpers), never from this file.
+ */
+
+const MONTHS = [
+  ["01", "January"], ["02", "February"], ["03", "March"], ["04", "April"],
+  ["05", "May"], ["06", "June"], ["07", "July"], ["08", "August"],
+  ["09", "September"], ["10", "October"], ["11", "November"], ["12", "December"],
+];
+const CURRENT_YEAR = String(new Date().getFullYear());
+const DEFAULT_STUCK_DAYS = 3;
+
+const APPROVAL_GROUPS = STATUS_GROUPS.approval;
+const EDITOR_GROUPS = STATUS_GROUPS.editor;
+const approvalGroupOf = (r) => statusGroup(r, "approval");
+const editorGroupOf = (r) => statusGroup(r, "editor");
+
+// Blank values get their own bucket so every table's Total row still equals Profiles submitted.
+const categoryOf = (r) => r.category || "Uncategorised";
+const pocOf = (r) => r.poc || "No POC";
+
+const money = (value) => `₹${Math.round(Number(value) || 0).toLocaleString("en-IN")}`;
+const pct = (part, whole) => (whole ? `${Math.round((part / whole) * 100)}%` : "—");
+
+// Whole calendar days from a date ("2026-11-20" or an ISO timestamp) to today, in local time.
+function daysSince(value) {
+  if (!value) return null;
+  const text = String(value);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T00:00:00`) : new Date(text);
+  if (Number.isNaN(date.getTime())) return null;
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.max(0, Math.round((today - start) / 86400000));
+}
+
+const laterOf = (a, b) => {
+  if (!a) return b;
+  if (!b) return a;
+  return new Date(a) > new Date(b) ? a : b;
+};
+
+const dateLabel = (value) => {
+  if (!value) return "—";
+  const text = String(value);
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T00:00:00`) : new Date(text);
+  return Number.isNaN(d.getTime())
+    ? text
+    : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+};
+
+function badgeClass(status) {
+  switch (String(status ?? "").toLowerCase()) {
+    case "approved":
+    case "closed":
+      return "bg-emerald-50 text-emerald-700 ring-emerald-200";
+    case "live":
+      return "bg-green-100 text-green-800 ring-green-300";
+    case "wip":
+      return "bg-sky-50 text-sky-700 ring-sky-200";
+    case "pending":
+      return "bg-amber-50 text-amber-700 ring-amber-200";
+    case "sent for approval":
+      return "bg-violet-50 text-violet-700 ring-violet-200";
+    case "changes requested":
+      return "bg-orange-50 text-orange-700 ring-orange-200";
+    case "rejected":
+      return "bg-rose-50 text-rose-700 ring-rose-200";
+    case "dropped":
+      return "bg-slate-100 text-slate-600 ring-slate-200";
+    default:
+      return "bg-slate-100 text-slate-500 ring-slate-200";
+  }
+}
+
+function Badge({ status }) {
+  return (
+    <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${badgeClass(status)}`}>
+      {status || "—"}
+    </span>
+  );
+}
+
+/* ── Totals ─────────────────────────────────────────────────────────────── */
+
+function summarize(rows) {
+  const s = {
+    submitted: rows.length,
+    approval: Object.fromEntries(APPROVAL_GROUPS.map((g) => [g.key, 0])),
+    editor: Object.fromEntries(EDITOR_GROUPS.map((g) => [g.key, 0])),
+    approved: 0, live: 0, adsLive: 0, editorAssigned: 0, pipeline: 0, droppedAfterApproval: 0,
+    totalAmount: 0, approvedAmount: 0, liveAmount: 0,
+  };
+  for (const r of rows) {
+    const amount = Number(r.amount) || 0;
+    const ag = approvalGroupOf(r);
+    if (ag) s.approval[ag] += 1;
+    if (r.editor_assigned_to) {
+      const eg = editorGroupOf(r);
+      if (eg) s.editor[eg] += 1;
+    }
+    s.totalAmount += amount;
+    if (isApproved(r)) {
+      s.approved += 1;
+      s.approvedAmount += amount;
+      if (r.editor_assigned_to) s.editorAssigned += 1;
+    }
+    if (isLive(r)) { s.live += 1; s.liveAmount += amount; }
+    if (isAdsLive(r)) s.adsLive += 1;
+    if (inApprovalPipeline(r)) s.pipeline += 1;
+    if (r.dropped_after_approval) s.droppedAfterApproval += 1;
+  }
+  return s;
+}
+
+/* ── Needs Action: one item per waiting point (a campaign can wait at several) ── */
+
+const ROLE_LABEL = { editor_lead: "Editor lead", perf_team: "Perf team", influencer_lead: "Influencer lead" };
+
+function needsActionItems(rows) {
+  const items = [];
+  const add = (r, item) => {
+    items.push({ ...item, key: `${r.id}-${item.stage}`, row: r, days: daysSince(item.since) });
+  };
+  for (const r of rows) {
+    const a = r.approval_status;
+    // Rejected or Dropped campaigns are finished: nobody needs to act on them.
+    if (a === "Rejected" || a === "Dropped") continue;
+
+    if (a === "Pending" || a === "Changes Requested") {
+      add(r, { stage: `Approval · ${a}`, actor: pocOf(r), since: r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" });
+    } else if (a === "Sent for approval") {
+      add(r, r.approval_sent_to
+        ? { stage: "Approval · Sent for approval", actor: r.approval_sent_to, since: r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" }
+        : { stage: "Approval · Sent for approval", actor: ROLE_LABEL.influencer_lead, actorRole: "influencer_lead", since: r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" });
+    } else if (a === "Approved") {
+      add(r, { stage: "Approved · not live", actor: pocOf(r), since: r.approved_date || r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" });
+    }
+
+    if (isApproved(r) && !r.editor_assigned_to) {
+      add(r, { stage: "No editor assigned", actor: ROLE_LABEL.editor_lead, actorRole: "editor_lead", since: r.approved_date || r.approval_since, sentBack: 0, dialog: "editor" });
+    }
+
+    const e = r.editor_status;
+    if (r.editor_assigned_to) {
+      if (e === "Pending" || e === "WIP" || e === "Changes Requested") {
+        add(r, { stage: `Editor · ${e}`, actor: r.editor_assigned_to, since: r.editor_since, sentBack: r.editor_sent_back, dialog: "editor" });
+      } else if (e === "Sent for approval") {
+        add(r, r.editor_approval_sent_to
+          ? { stage: "Editor · Sent for approval", actor: r.editor_approval_sent_to, since: r.editor_since, sentBack: r.editor_sent_back, dialog: "editor" }
+          : { stage: "Editor · Sent for approval", actor: ROLE_LABEL.editor_lead, actorRole: "editor_lead", since: r.editor_since, sentBack: r.editor_sent_back, dialog: "editor" });
+      }
+    }
+
+    // Perf exists only after editor status is Closed (perf_team_status is empty before that).
+    const p = r.perf_team_status;
+    if (p === "Rejected" && e === "Closed") {
+      add(r, { stage: "Perf · Rejected", actor: ROLE_LABEL.perf_team, actorRole: "perf_team", since: r.perf_since, sentBack: r.perf_sent_back, dialog: "perf" });
+    } else if (a === "Live" && e === "Closed" && p === "Pending") {
+      add(r, { stage: "Ready for ads", actor: ROLE_LABEL.perf_team, actorRole: "perf_team", since: laterOf(r.approval_since, r.editor_since), sentBack: r.perf_sent_back, dialog: "perf" });
+    }
+  }
+  return items;
+}
+
+// Colour of a Needs Action stage pill: the same colour code as the stage bars.
+function toneOf(item) {
+  const r = item.row;
+  if (item.dialog === "approval") return STAGE_COLOR[approvalGroupOf(r)] ?? STAGE_COLOR.dropped;
+  if (item.dialog === "editor") return r.editor_assigned_to ? EDITOR_COLOR[editorGroupOf(r)] ?? STAGE_COLOR.dropped : STAGE_COLOR.dropped;
+  return r.perf_team_status === "Rejected" ? STAGE_COLOR.rejected : STAGE_COLOR.live;
+}
+
+/* ── CSV export ─────────────────────────────────────────────────────────── */
+
+function downloadCsv(filename, headers, lines) {
+  const cell = (v) => {
+    const t = v == null ? "" : String(v);
+    return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  const csv = [headers, ...lines].map((line) => line.map(cell).join(",")).join("\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/* ── Small UI pieces ────────────────────────────────────────────────────── */
+
+const ghostButton =
+  "rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-600 transition hover:border-brand-300 hover:text-brand-700 disabled:opacity-50";
+
+const compactSelect =
+  "h-[28px] rounded-lg border border-slate-200 bg-white px-2 text-[10px] font-semibold text-slate-600 outline-none transition focus:border-brand-500";
+
+function MultiSelect({ label, allLabel, options, selected, onChange }) {
+  const summary = selected.length === 0
+    ? allLabel
+    : selected.length === 1
+      ? options.find((o) => o.value === selected[0])?.label ?? selected[0]
+      : `${selected.length} selected`;
+  const toggle = (value) =>
+    onChange(selected.includes(value) ? selected.filter((v) => v !== value) : [...selected, value]);
+  return (
+    <div className="flex min-w-[150px] flex-col gap-1.5">
+      <span className="text-[10px] font-bold text-slate-500">{label}</span>
+      <details className="relative">
+        <summary className={`flex h-[36px] cursor-pointer list-none items-center justify-between gap-2 overflow-hidden whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-[11px] ${selected.length ? "font-bold text-brand-700" : "text-slate-600"}`}>
+          <span className="truncate">{summary}</span>
+          <span className="text-slate-400">▾</span>
+        </summary>
+        <div className="absolute left-0 top-[41px] z-20 max-h-[260px] w-max min-w-[180px] overflow-auto rounded-[10px] border border-slate-200 bg-white p-2 shadow-[0_12px_34px_rgba(20,30,55,0.14)]">
+          <label className="mb-1 flex cursor-pointer items-center gap-2 border-b border-slate-100 px-2 pb-2.5 pt-2 text-[11px] font-bold text-slate-700">
+            <input type="checkbox" className="accent-brand-600" checked={selected.length === 0} onChange={() => onChange([])} />
+            {allLabel}
+          </label>
+          {options.map((o) => (
+            <label key={o.value} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-[11px] text-slate-600 hover:bg-brand-50">
+              <input type="checkbox" className="accent-brand-600" checked={selected.includes(o.value)} onChange={() => toggle(o.value)} />
+              {o.label}
+            </label>
+          ))}
+        </div>
+      </details>
+    </div>
+  );
+}
+
+function Panel({ title, subtitle, actions, children, className = "mb-4" }) {
+  return (
+    <section className={`overflow-hidden rounded-[14px] border border-slate-200/80 bg-white shadow-[0_4px_18px_rgba(37,33,58,0.035)] ${className}`}>
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-3 pt-4 sm:px-5">
+        <div>
+          <h2 className="m-0 text-[13px] font-bold text-ink-800">{title}</h2>
+          {subtitle && <p className="m-0 mt-0.5 text-[10px] text-slate-500">{subtitle}</p>}
+        </div>
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Empty({ children = "No profiles for this filter." }) {
+  return <div className="px-5 pb-8 pt-4 text-center text-[11px] text-slate-500">{children}</div>;
+}
+
+/*
+ * A sortable summary table. columns: [{ key, label, tip, value(summary) → number, format?, filter? }]
+ * groups: [{ label, rows }]. A column with `filter` makes its numbers clickable (shows those profiles).
+ */
+function SummaryTable({ firstLabel, groups, columns, onDrill, minWidth = 960 }) {
+  const [sort, setSort] = useState({ key: "submitted", dir: "desc" });
+  const computed = useMemo(() => groups.map((g) => ({ ...g, summary: summarize(g.rows) })), [groups]);
+  const allRows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
+  const total = useMemo(() => summarize(allRows), [allRows]);
+
+  const sorted = useMemo(() => {
+    const list = [...computed];
+    const col = columns.find((c) => c.key === sort.key);
+    list.sort((a, b) => {
+      const av = sort.key === "__label" ? a.label : col ? col.value(a.summary) : 0;
+      const bv = sort.key === "__label" ? b.label : col ? col.value(b.summary) : 0;
+      const diff = typeof av === "string" ? av.localeCompare(bv) : (av ?? -1) - (bv ?? -1);
+      return sort.dir === "asc" ? diff : -diff;
+    });
+    return list;
+  }, [computed, columns, sort]);
+
+  const toggleSort = (key) =>
+    setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: key === "__label" ? "asc" : "desc" }));
+  const arrow = (key) => (sort.key === key ? (sort.dir === "asc" ? " ↑" : " ↓") : "");
+  const show = (col, s) => (col.format ? col.format(col.value(s), s) : col.value(s));
+
+  if (!groups.length) return <Empty />;
+
+  const cell = (col, rows, s, label) => {
+    const text = show(col, s);
+    if (!col.filter) return text;
+    const matching = rows.filter(col.filter);
+    if (!matching.length) return <span className="text-slate-300">–</span>;
+    return (
+      <button type="button" className="rounded px-1.5 font-semibold text-brand-700 transition hover:bg-brand-50" onClick={() => onDrill(`${label} · ${col.label}`, matching)}>
+        {text}
+      </button>
+    );
+  };
+
+  return (
+    <>
+      <div className="overflow-x-auto px-4 sm:px-5">
+        <table className="w-full border-collapse text-center text-[11px]" style={{ minWidth }}>
+          <thead>
+            <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg">
+              <th className="cursor-pointer whitespace-nowrap px-3 py-2.5 text-center" onClick={() => toggleSort("__label")}>
+                {firstLabel}{arrow("__label")}
+              </th>
+              {columns.map((c) => (
+                <th
+                  key={c.key}
+                  title={c.tip}
+                  className="cursor-pointer px-3 py-2.5 text-center leading-tight"
+                  onClick={() => toggleSort(c.key)}
+                >
+                  {c.label}{arrow(c.key)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((g) => (
+              <tr key={g.label} className="transition even:bg-slate-50/80 hover:bg-brand-50/50">
+                <td className="whitespace-nowrap px-3 py-2.5 font-semibold text-ink-800">{g.label}</td>
+                {columns.map((c) => (
+                  <td key={c.key} className="whitespace-nowrap px-3 py-2.5 tabular-nums text-slate-700">{cell(c, g.rows, g.summary, g.label)}</td>
+                ))}
+              </tr>
+            ))}
+            <tr className="border-t border-slate-200 font-bold">
+              <td className="px-3 py-3 text-ink-800">Total</td>
+              {columns.map((c) => (
+                <td key={c.key} className="whitespace-nowrap px-3 py-3 tabular-nums text-ink-800">{cell(c, allRows, total, "Total")}</td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div className="h-4" />
+    </>
+  );
+}
+
+// CSV of a breakdown (same rows and columns as its table view, plus the Total row).
+function exportBreakdown(csvName, firstLabel, groups, columns) {
+  const show = (col, s) => (col.format ? col.format(col.value(s), s) : col.value(s));
+  const lines = groups
+    .map((g) => ({ label: g.label, summary: summarize(g.rows) }))
+    .sort((a, b) => b.summary.submitted - a.summary.submitted)
+    .map((g) => [g.label, ...columns.map((c) => show(c, g.summary))]);
+  const total = summarize(groups.flatMap((g) => g.rows));
+  downloadCsv(csvName, [firstLabel, ...columns.map((c) => c.label)], [...lines, ["Total", ...columns.map((c) => show(c, total))]]);
+}
+
+/*
+ * Chart view of a breakdown: one row per group with ONE stacked bar for the approval stages
+ * (bar length = profiles submitted, so groups compare at a glance), then a few key numbers.
+ * Exact counts per stage are in the hover tooltip, a click on a segment, and the Table view.
+ */
+// Colour code per approval stage: light tints, the same hue family as the status badges.
+// The count printed inside each segment (dark text of the same hue) keeps them readable.
+const STAGE_COLOR = {
+  with_poc:     { bg: "bg-amber-400",   text: "text-amber-950",   soft: "bg-amber-50 text-amber-800 ring-amber-200" },
+  sent:         { bg: "bg-violet-400",  text: "text-violet-950",  soft: "bg-violet-50 text-violet-800 ring-violet-200" },
+  waiting_live: { bg: "bg-sky-400",     text: "text-sky-950",     soft: "bg-sky-50 text-sky-800 ring-sky-200" },
+  live:         { bg: "bg-emerald-400", text: "text-emerald-950", soft: "bg-emerald-50 text-emerald-800 ring-emerald-200" },
+  rejected:     { bg: "bg-rose-400",    text: "text-rose-950",    soft: "bg-rose-50 text-rose-800 ring-rose-200" },
+  dropped:      { bg: "bg-slate-400",   text: "text-slate-900",   soft: "bg-slate-100 text-slate-700 ring-slate-200" },
+};
+// Editor stages reuse the same hues: To do amber, In progress sky, Sent for approval violet, Completed green.
+const EDITOR_COLOR = {
+  pending:   STAGE_COLOR.with_poc,
+  wip:       STAGE_COLOR.waiting_live,
+  with_lead: STAGE_COLOR.sent,
+  closed:    STAGE_COLOR.live,
+  dropped:   STAGE_COLOR.dropped,
+};
+
+// What a stacked bar is split by: approval stages (Category, Team progress) or editor stages (Editors).
+const APPROVAL_BARS = {
+  groups: APPROVAL_GROUPS, colors: STAGE_COLOR, groupOf: approvalGroupOf,
+  count: (s, key) => s.approval[key], totalHeader: "Profiles submitted", header: "By approval stage",
+};
+const EDITOR_BARS = {
+  groups: EDITOR_GROUPS, colors: EDITOR_COLOR, groupOf: editorGroupOf,
+  count: (s, key) => s.editor[key], totalHeader: "Assigned", header: "By editing stage",
+};
+
+
+function StageLegend({ bars }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 pb-3 text-[10px] text-slate-500 sm:px-5">
+      {bars.groups.map((g) => (
+        <span key={g.key} className="inline-flex items-center gap-1.5" title={g.tip}>
+          <span className={`inline-block h-3 w-3 rounded-[3px] ${bars.colors[g.key].bg}`} aria-hidden="true" />
+          {g.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function StageBars({ bars, firstLabel, groups, columns, onDrill }) {
+  const computed = useMemo(
+    () => groups.map((g) => ({ ...g, summary: summarize(g.rows) })).sort((a, b) => b.summary.submitted - a.summary.submitted),
+    [groups]
+  );
+  const allRows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
+  const total = useMemo(() => summarize(allRows), [allRows]);
+  const max = Math.max(1, ...computed.map((g) => g.summary.submitted));
+  const show = (col, s) => (col.format ? col.format(col.value(s), s) : col.value(s));
+
+  if (!groups.length) return <Empty />;
+
+  const row = (label, rows, s, isTotal) => (
+    <tr key={label} className={isTotal ? "border-t border-slate-200 font-bold" : "transition even:bg-slate-50/80 hover:bg-brand-50/50"}>
+      <td className={`whitespace-nowrap px-3 py-2.5 text-left ${isTotal ? "text-ink-800" : "font-semibold text-ink-800"}`}>{label}</td>
+      <td className="whitespace-nowrap px-3 py-2.5 text-center text-[12px] font-bold tabular-nums text-ink-800">{s.submitted}</td>
+      <td className="w-[44%] min-w-[260px] px-3 py-2.5">
+        <div className="flex items-center">
+          <div className="flex h-6 gap-[2px]" style={{ width: `${isTotal ? 100 : (s.submitted / max) * 100}%` }}>
+            {bars.groups.map((g) => {
+              const n = bars.count(s, g.key);
+              if (!n) return null;
+              return (
+                <button
+                  key={g.key}
+                  type="button"
+                  title={`${g.label}: ${n} (${pct(n, s.submitted)})`}
+                  aria-label={`${label}, ${g.label}: ${n}`}
+                  onClick={() => onDrill(`${label} · ${g.label}`, rows.filter((r) => bars.groupOf(r) === g.key))}
+                  className={`flex h-full min-w-[22px] items-center justify-center rounded-[4px] text-[10px] font-bold tabular-nums transition hover:opacity-85 ${bars.colors[g.key].bg} ${bars.colors[g.key].text}`}
+                  style={{ flexGrow: n, flexBasis: 0 }}
+                >
+                  {n}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </td>
+      {columns.map((c) => (
+        <td key={c.key} className="whitespace-nowrap px-3 py-2.5 text-center tabular-nums text-slate-700">{show(c, s)}</td>
+      ))}
+    </tr>
+  );
+
+  return (
+    <div className="overflow-x-auto px-4 pb-4 sm:px-5">
+      <table className="w-full min-w-[720px] border-collapse text-[11px]">
+        <thead>
+          <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg">
+            <th className="px-3 py-2.5 text-left">{firstLabel}</th>
+            <th className="px-3 py-2.5 text-center">{bars.totalHeader}</th>
+            <th className="px-3 py-2.5 text-left" title="The bar splits the total by stage; its length compares rows.">{bars.header}</th>
+            {columns.map((c) => (
+              <th key={c.key} title={c.tip} className="px-3 py-2.5 text-center leading-tight">{c.label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {computed.map((g) => row(g.label, g.rows, g.summary, false))}
+          {row("Total", allRows, total, true)}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// A breakdown panel with a Chart / Table switch (chart is the default when the panel has one).
+function BreakdownPanel({ title, subtitle, className, firstLabel, groups, tableColumns, chartColumns, bars = APPROVAL_BARS, onDrill, csvName, minWidth }) {
+  const [view, setView] = useState(chartColumns ? "chart" : "table");
+  return (
+    <Panel
+      className={className}
+      title={title}
+      subtitle={subtitle}
+      actions={
+        <>
+          {chartColumns && (
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5" role="tablist" aria-label={`${title} view`}>
+              {["chart", "table"].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === v}
+                  onClick={() => setView(v)}
+                  className={`rounded-md px-2.5 py-1 text-[10px] font-semibold capitalize transition ${view === v ? "bg-white text-brand-700 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+          )}
+          <button type="button" className="rounded-md px-2 py-1 text-[10px] font-semibold text-slate-500 transition hover:bg-slate-50 hover:text-brand-700" onClick={() => exportBreakdown(csvName, firstLabel, groups, tableColumns)}>
+            Export CSV
+          </button>
+        </>
+      }
+    >
+      {view === "chart" && chartColumns ? (
+        <>
+          <StageLegend bars={bars} />
+          <StageBars bars={bars} firstLabel={firstLabel} groups={groups} columns={chartColumns} onDrill={onDrill} />
+        </>
+      ) : (
+        <SummaryTable firstLabel={firstLabel} groups={groups} columns={tableColumns} onDrill={onDrill} minWidth={minWidth} />
+      )}
+    </Panel>
+  );
+}
+
+function ProfilesDialog({ title, rows, onClose }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div
+      className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/50 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div className="flex max-h-[88dvh] w-[min(900px,100%)] flex-col overflow-hidden rounded-[15px] border border-slate-200 bg-white shadow-[0_24px_80px_rgba(12,22,45,0.25)]">
+        <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+          <div>
+            <h2 className="m-0 text-[15px] font-extrabold text-ink-800">{title}</h2>
+            <div className="mt-1 text-[11px] text-slate-500">{rows.length} profile{rows.length === 1 ? "" : "s"}</div>
+          </div>
+          <button type="button" className={ghostButton} onClick={onClose}>Close</button>
+        </div>
+        <div className="overflow-auto px-5 py-3">
+          <table className="w-full min-w-[760px] border-collapse text-center text-[11px]">
+            <thead>
+              <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg">
+                <th className="px-2 py-2.5">Profile</th><th className="px-2 py-2.5">Date</th><th className="px-2 py-2.5">Category</th>
+                <th className="px-2 py-2.5">POC</th><th className="px-2 py-2.5">Approval</th><th className="px-2 py-2.5">Editor</th>
+                <th className="px-2 py-2.5">Perf</th><th className="px-2 py-2.5">Total cost</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id} className="even:bg-slate-50/80 hover:bg-brand-50/50">
+                  <td className="px-2 py-2 font-semibold text-ink-800">{r.influencer_name}</td>
+                  <td className="px-2 py-2 text-slate-600">{r.date || "—"}</td>
+                  <td className="px-2 py-2 text-slate-600">{categoryOf(r)}</td>
+                  <td className="px-2 py-2 text-slate-600">{pocOf(r)}</td>
+                  <td className="px-2 py-2"><Badge status={r.approval_status} /></td>
+                  <td className="px-2 py-2"><Badge status={r.editor_status} /></td>
+                  <td className="px-2 py-2"><Badge status={r.perf_team_status} /></td>
+                  <td className="px-2 py-2 text-slate-700">{money(r.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── Column sets, in pipeline order: count → stages → outcomes → cost ──── */
+
+const approvalColumn = (key) => {
+  const g = APPROVAL_GROUPS.find((x) => x.key === key);
+  return { key: g.key, label: g.label, tip: g.tip, value: (s) => s.approval[g.key], filter: (r) => approvalGroupOf(r) === g.key };
+};
+
+const submittedColumn = {
+  key: "submitted", label: "Profiles submitted", tip: "Every campaign in the period, any approval status.",
+  value: (s) => s.submitted, filter: () => true,
+};
+const livePctColumn = {
+  key: "livePct", label: "Live rate", tip: "Live ÷ (Approved + Live).",
+  value: (s) => (s.approved ? s.live / s.approved : null),
+  format: (_, s) => pct(s.live, s.approved),
+};
+const approvedCostColumn = {
+  key: "approvedAmount", label: "Approved profile total cost", tip: "Influencer fee + agency fee + other cost, for Approved + Live profiles.",
+  value: (s) => s.approvedAmount, format: money,
+};
+const liveCostColumn = {
+  key: "liveAmount", label: "Live profile total cost", tip: "Influencer fee + agency fee + other cost, for Live profiles.",
+  value: (s) => s.liveAmount, format: money,
+};
+
+const CATEGORY_COLUMNS = [
+  submittedColumn,
+  approvalColumn("with_poc"),
+  approvalColumn("sent"),
+  approvalColumn("waiting_live"),
+  approvalColumn("live"),
+  livePctColumn,
+  approvalColumn("rejected"),
+  approvalColumn("dropped"),
+  approvedCostColumn,
+  liveCostColumn,
+];
+
+const POC_COLUMNS = [
+  submittedColumn,
+  approvalColumn("with_poc"),
+  approvalColumn("sent"),
+  approvalColumn("waiting_live"),
+  approvalColumn("live"),
+  {
+    key: "editorAssigned", label: "Editor assigned", tip: "Of the Approved + Live profiles, how many have an editor.",
+    value: (s) => s.editorAssigned, filter: (r) => isApproved(r) && Boolean(r.editor_assigned_to),
+  },
+  {
+    key: "adsLive", label: "Ads live", tip: "Perf status = Live. Always a subset of Live.",
+    value: (s) => s.adsLive, filter: (r) => isAdsLive(r),
+  },
+  approvalColumn("rejected"),
+  approvalColumn("dropped"),
+  approvedCostColumn,
+  liveCostColumn,
+];
+
+const adsLiveColumn = {
+  key: "adsLive", label: "Ads live", tip: "Perf status = Live. Always a subset of Live.",
+  value: (s) => s.adsLive, filter: (r) => isAdsLive(r),
+};
+const CATEGORY_CHART_COLUMNS = [approvalColumn("live"), livePctColumn, approvedCostColumn, liveCostColumn];
+const POC_CHART_COLUMNS = [approvalColumn("live"), livePctColumn, adsLiveColumn, approvedCostColumn, liveCostColumn];
+
+const EDITOR_COLUMNS = [
+  { key: "submitted", label: "Assigned", tip: "Campaigns assigned to this editor.", value: (s) => s.submitted, filter: () => true },
+  ...EDITOR_GROUPS.map((g) => ({
+    key: g.key, label: g.label, tip: g.tip,
+    value: (s) => s.editor[g.key], filter: (r) => editorGroupOf(r) === g.key,
+  })),
+];
+
+const EDITOR_CHART_COLUMNS = [
+  {
+    key: "doneRate", label: "Completion rate", tip: "Completed ÷ Assigned.",
+    value: (s) => (s.submitted ? s.editor.closed / s.submitted : null),
+    format: (_, s) => pct(s.editor.closed, s.submitted),
+  },
+];
+
+const groupBy = (rows, labelOf) => {
+  const map = new Map();
+  for (const r of rows) {
+    const label = labelOf(r);
+    if (!map.has(label)) map.set(label, []);
+    map.get(label).push(r);
+  }
+  return [...map.entries()].map(([label, list]) => ({ label, rows: list }));
+};
+
+/* ── Page ───────────────────────────────────────────────────────────────── */
+
+export default function PipelineSummary() {
+  const { user } = useAuth();
+
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [refreshedAt, setRefreshedAt] = useState(null);
+
+  // page filters: campaign month and year only
+  const [months, setMonths] = useState([]);
+  const [years, setYears] = useState([CURRENT_YEAR]);
+
+  // Needs Action filters
+  const [daysFilter, setDaysFilter] = useState("all"); // all | 3 | 7 | 14
+  const [stageFilter, setStageFilter] = useState("");
+  const [actorFilter, setActorFilter] = useState("");
+
+  const [drill, setDrill] = useState(null); // { title, rows }
+  const [dialog, setDialog] = useState(null); // { type, campaign }
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setRows(await getPipelineSummary());
+      setRefreshedAt(new Date());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Pipeline summary could not be loaded.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const monthOptions = useMemo(() => MONTHS.map(([value, label]) => ({ value, label })), []);
+  const yearOptions = useMemo(
+    () =>
+      [...new Set([...rows.map((r) => dateParts(r.date).year).filter(Boolean), CURRENT_YEAR])]
+        .sort((a, b) => b.localeCompare(a))
+        .map((y) => ({ value: y, label: y })),
+    [rows]
+  );
+
+  const filtered = useMemo(
+    () =>
+      rows.filter((r) => {
+        const { year, month } = dateParts(r.date);
+        return (!months.length || months.includes(month)) && (!years.length || years.includes(year));
+      }),
+    [rows, months, years]
+  );
+
+  const summary = useMemo(() => summarize(filtered), [filtered]);
+
+  // Change from the previous month, only when exactly one month and one year are selected.
+  const previous = useMemo(() => {
+    if (months.length !== 1 || years.length !== 1) return null;
+    let m = Number(months[0]) - 1;
+    let y = Number(years[0]);
+    if (m === 0) { m = 12; y -= 1; }
+    const pm = String(m).padStart(2, "0");
+    const py = String(y);
+    const prevRows = rows.filter((r) => {
+      const { year, month } = dateParts(r.date);
+      return year === py && month === pm;
+    });
+    return { label: MONTHS[m - 1][1].slice(0, 3), summary: summarize(prevRows) };
+  }, [rows, months, years]);
+
+  const threshold = daysFilter === "all" ? DEFAULT_STUCK_DAYS : Number(daysFilter);
+
+  const allItems = useMemo(() => needsActionItems(filtered), [filtered]);
+  const stageOptions = useMemo(() => [...new Set(allItems.map((i) => i.stage))].sort(), [allItems]);
+  const actorOptions = useMemo(() => [...new Set(allItems.map((i) => i.actor))].sort((a, b) => a.localeCompare(b)), [allItems]);
+
+  const items = useMemo(() => {
+    return allItems
+      .filter((i) => daysFilter === "all" || (i.days ?? 0) > threshold)
+      .filter((i) => !stageFilter || i.stage === stageFilter)
+      .filter((i) => !actorFilter || i.actor === actorFilter)
+      .sort((a, b) => (b.days ?? -1) - (a.days ?? -1));
+  }, [allItems, daysFilter, threshold, stageFilter, actorFilter]);
+
+
+
+  const pipelineRows = useMemo(() => filtered.filter(inApprovalPipeline), [filtered]);
+  const stuckCount = useMemo(
+    () => pipelineRows.filter((r) => (daysSince(r.approval_since) ?? 0) > threshold).length,
+    [pipelineRows, threshold]
+  );
+
+  const categoryGroups = useMemo(() => groupBy(filtered, categoryOf), [filtered]);
+  const pocGroups = useMemo(() => groupBy(filtered, pocOf), [filtered]);
+  const editorGroups = useMemo(() => groupBy(filtered.filter((r) => r.editor_assigned_to), (r) => r.editor_assigned_to), [filtered]);
+
+  const openDrill = useCallback((title, list) => setDrill({ title, rows: list }), []);
+
+  function resetFilters() {
+    setMonths([]);
+    setYears([CURRENT_YEAR]);
+  }
+
+  async function openDialog(item) {
+    try {
+      const campaign = await getPipelineCampaign(item.row.id);
+      setDialog({ type: item.dialog, campaign });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Campaign could not be opened.");
+    }
+  }
+
+  // Activities go through the Home endpoints; then the dialog and the summary are refreshed.
+  // `activity` already carries any stage fields (e.g. "Live" → live_date + video_link).
+  async function addApprovalActivity(activity) {
+    const id = dialog.campaign.id;
+    await addCampaignActivity(id, "approval", activity);
+    const fresh = await getPipelineCampaign(id);
+    setDialog((d) => (d ? { ...d, campaign: fresh } : d));
+    load();
+  }
+
+  async function addStatusActivity(activity) {
+    const id = dialog.campaign.id;
+    await addCampaignActivity(id, dialog.type, activity);
+    const fresh = await getPipelineCampaign(id);
+    setDialog((d) => (d ? { ...d, campaign: fresh } : d));
+    load();
+  }
+
+  const exportNeedsAction = () =>
+    downloadCsv(
+      "needs-action.csv",
+      ["Profile", "POC", "Stage", "Waiting on", "Waiting since", "Days waiting", "Times sent back"],
+      items.map((i) => [i.row.influencer_name, pocOf(i.row), i.stage, i.actor, dateLabel(i.since), i.days ?? "", i.sentBack])
+    );
+
+  const delta = (key) => {
+    if (!previous) return null;
+    const diff = key(summary) - key(previous.summary);
+    const cls = diff > 0 ? "text-emerald-600" : diff < 0 ? "text-rose-600" : "text-slate-400";
+    return <span className={`text-[10px] font-semibold ${cls}`}>{diff > 0 ? "↑" : diff < 0 ? "↓" : "·"} {Math.abs(diff)} vs {previous.label}</span>;
+  };
+
+  const kpis = [
+    {
+      label: "Profiles submitted", tip: "Every campaign in the period, any approval status.", accent: "bg-brand-500",
+      value: summary.submitted, sub: `${money(summary.totalAmount)} total cost`,
+      delta: delta((s) => s.submitted), rows: filtered,
+    },
+    {
+      label: "Approved", tip: "Approval = Approved or Live.", accent: "bg-emerald-400",
+      value: summary.approved, sub: `${money(summary.approvedAmount)} total cost`,
+      delta: delta((s) => s.approved), rows: filtered.filter(isApproved),
+    },
+    {
+      label: "Live", tip: "Approval = Live (post is up). % = Live ÷ (Approved + Live).", accent: "bg-green-500",
+      value: summary.live, sub: `${pct(summary.live, summary.approved)} of approved`,
+      delta: delta((s) => s.live), rows: filtered.filter(isLive),
+    },
+    {
+      label: "In approval pipeline", tip: `Approval = Pending, Changes Requested or Sent for approval. Stuck = waiting more than ${threshold} days.`,
+      accent: "bg-amber-400",
+      value: summary.pipeline, sub: `${stuckCount} stuck > ${threshold} days`,
+      delta: delta((s) => s.pipeline), rows: pipelineRows,
+    },
+    {
+      label: "Dropped / Rejected", tip: "Approval = Dropped or Rejected.", accent: "bg-rose-400",
+      value: summary.approval.dropped + summary.approval.rejected,
+      sub: `${summary.approval.dropped} dropped · ${summary.approval.rejected} rejected · ${summary.droppedAfterApproval} after approval`,
+      delta: delta((s) => s.approval.dropped + s.approval.rejected),
+      rows: filtered.filter((r) => ["dropped", "rejected"].includes(approvalGroupOf(r))),
+    },
+  ];
+
+  return (
+    <section className="mx-auto min-h-[calc(100vh-155px)] w-full max-w-[1400px] px-3.5 py-[22px] text-ink-800 sm:px-5 md:px-[3.5%] md:py-7 md:pb-[42px]">
+      {/* Header + period filter */}
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-brand-600">Campaign analytics</div>
+          <h1 className="mb-[7px] mt-2 text-[19px] font-bold tracking-[-0.35px] text-ink-800 md:text-[22px]">Pipeline Summary</h1>
+          <p className="m-0 max-w-[720px] text-xs leading-relaxed text-slate-500">
+            Where every campaign stands, and who has to act next. Filtered by campaign month, not live date.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <MultiSelect label="Month" allLabel="All months" options={monthOptions} selected={months} onChange={setMonths} />
+          <MultiSelect label="Year" allLabel="All years" options={yearOptions} selected={years} onChange={setYears} />
+          <button type="button" className={ghostButton} onClick={resetFilters}>Reset</button>
+          <button type="button" className={ghostButton} onClick={load} disabled={loading}>
+            {loading ? "Refreshing…" : "↻ Refresh"}
+          </button>
+        </div>
+      </div>
+      {refreshedAt && (
+        <div className="-mt-3 mb-4 text-right text-[10px] text-slate-400">
+          Last refreshed {refreshedAt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+        </div>
+      )}
+
+      {error && (
+        <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] leading-relaxed text-rose-700" role="alert">
+          {error}
+        </div>
+      )}
+
+      {/* KPIs */}
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+        {kpis.map((k) => (
+          <button
+            key={k.label}
+            type="button"
+            title={k.tip}
+            onClick={() => setDrill({ title: k.label, rows: k.rows })}
+            className="group relative flex flex-col gap-1.5 overflow-hidden rounded-[14px] border border-slate-200/80 bg-white px-4 pb-3 pt-4 text-left shadow-[0_4px_18px_rgba(37,33,58,0.035)] transition hover:-translate-y-0.5 hover:shadow-[0_10px_26px_rgba(37,33,58,0.08)]"
+          >
+            <span className={`absolute inset-x-0 top-0 h-[3px] ${k.accent}`} aria-hidden="true" />
+            <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+              {k.label}
+            </span>
+            <span className="text-[24px] font-extrabold leading-none tracking-tight text-ink-800">{loading && !rows.length ? "…" : k.value}</span>
+            <span className="text-[10px] leading-snug text-slate-500">{k.sub}</span>
+            {k.delta}
+          </button>
+        ))}
+      </div>
+
+      <BreakdownPanel
+        className="mb-4"
+        title="Category"
+        subtitle="Each bar is one category: its length is profiles submitted, its segments the approval stages."
+        firstLabel="Category"
+        groups={categoryGroups}
+        tableColumns={CATEGORY_COLUMNS}
+        chartColumns={CATEGORY_CHART_COLUMNS}
+        onDrill={openDrill}
+        csvName="pipeline-by-category.csv"
+      />
+
+      <BreakdownPanel
+        className="mb-4"
+        title="Team progress"
+        subtitle="Each bar is one POC. Switch to Table for every count, including Editor assigned."
+        firstLabel="POC"
+        groups={pocGroups}
+        tableColumns={POC_COLUMNS}
+        chartColumns={POC_CHART_COLUMNS}
+        onDrill={openDrill}
+        csvName="pipeline-by-poc.csv"
+        minWidth={1040}
+      />
+
+      <BreakdownPanel
+        className="mb-4"
+        title="Editors"
+        subtitle="Each bar is one editor: its length is campaigns assigned, its segments the editing stages."
+        firstLabel="Editor"
+        groups={editorGroups}
+        tableColumns={EDITOR_COLUMNS}
+        chartColumns={EDITOR_CHART_COLUMNS}
+        bars={EDITOR_BARS}
+        onDrill={openDrill}
+        csvName="pipeline-by-editor.csv"
+        minWidth={460}
+      />
+
+      {/* Needs Action */}
+      <Panel
+        title="Needs Action"
+        subtitle={`${items.length} open action${items.length === 1 ? "" : "s"}, longest wait first. Click a row to update it.`}
+        actions={
+          <>
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5" role="group" aria-label="Days waiting">
+              {[["all", "All"], ["3", "> 3 days"], ["7", "> 7 days"], ["14", "> 14 days"]].map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={daysFilter === value}
+                  onClick={() => setDaysFilter(value)}
+                  className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition ${daysFilter === value ? "bg-white text-brand-700 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <select className={compactSelect} value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} aria-label="Stage">
+              <option value="">All stages</option>
+              {stageOptions.map((st) => <option key={st} value={st}>{st}</option>)}
+            </select>
+            <select className={compactSelect} value={actorFilter} onChange={(e) => setActorFilter(e.target.value)} aria-label="Waiting on">
+              <option value="">Waiting on: everyone</option>
+              {actorOptions.map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+            <button type="button" className="rounded-md px-2 py-1 text-[10px] font-semibold text-slate-500 transition hover:bg-slate-50 hover:text-brand-700" onClick={exportNeedsAction}>
+              Export CSV
+            </button>
+          </>
+        }
+      >
+        {items.length === 0 ? (
+          <Empty>{allItems.length ? "Nothing matches these filters." : "No profiles for this filter."}</Empty>
+        ) : (
+          <div className="overflow-x-auto px-4 pb-4 sm:px-5">
+            <table className="w-full min-w-[760px] border-collapse text-center text-[11px]">
+              <thead>
+                <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg">
+                  <th className="px-3 py-2.5">Profile</th>
+                  <th className="px-3 py-2.5">Stage</th>
+                  <th className="px-3 py-2.5">Waiting on</th>
+                  <th className="px-3 py-2.5">Waiting since</th>
+                  <th className="px-3 py-2.5" title="Today minus Waiting since, in whole days.">Days waiting</th>
+                  <th className="px-3 py-2.5" title="Times this stage was sent back (Changes Requested; editor also Sent for approval → WIP; perf Rejected).">Times sent back</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((i) => {
+                  const over = (i.days ?? 0) > threshold;
+                  return (
+                    <tr
+                      key={i.key}
+                      className="cursor-pointer transition even:bg-slate-50/80 hover:bg-brand-50/50"
+                      onClick={() => openDialog(i)}
+                      title="Open this profile's status dialog"
+                    >
+                      <td className="px-3 py-2">
+                        <div className="font-semibold text-ink-800">{i.row.influencer_name}</div>
+                        <div className="text-[10px] text-slate-400">POC · {pocOf(i.row)}</div>
+                      </td>
+                      <td className="px-3 py-2">
+                        <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-semibold ring-1 ${toneOf(i).soft}`}>{i.stage}</span>
+                      </td>
+                      <td className="px-3 py-2 text-slate-700">{i.actor}</td>
+                      <td className="whitespace-nowrap px-3 py-2 tabular-nums text-slate-500">{dateLabel(i.since)}</td>
+                      <td className="px-3 py-2">
+                        <span className={`inline-flex min-w-[42px] justify-center rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${over ? "bg-rose-50 text-rose-700 ring-1 ring-rose-200" : "text-slate-700"}`}>
+                          {i.days ?? "—"}{i.days != null ? "d" : ""}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 tabular-nums text-slate-700">{i.sentBack ? i.sentBack : <span className="text-slate-300">–</span>}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Panel>
+
+      {drill && <ProfilesDialog title={drill.title} rows={drill.rows} onClose={() => setDrill(null)} />}
+
+      {dialog?.type === "approval" && (
+        <ApprovalDialog
+          campaign={dialog.campaign}
+          user={user}
+          onClose={() => setDialog(null)}
+          onAddActivity={addApprovalActivity}
+        />
+      )}
+      {dialog && dialog.type !== "approval" && (
+        <EditorStatusActivityDialog
+          campaign={dialog.campaign}
+          config={STATUS_DIALOG_CONFIG[dialog.type]}
+          workflowKey={dialog.type}
+          user={user}
+          onClose={() => setDialog(null)}
+          onAdd={addStatusActivity}
+        />
+      )}
+    </section>
+  );
+}

@@ -73,7 +73,7 @@ export const getCampaigns = () => get("/campaigns");
 export const updateCampaign = (campaignId, updates) => patch(`/campaigns/${id(campaignId)}`, updates);
 // Approval / editor / perf dialogs.
 // activity = { status, comment, sent_to?, editor_output_url?, per_live_date?, ads_name? }
-// sent_to = user id of the "Send to" person (required for stages marked sendTo in workflows.js).
+// sent_to = user id of the "Send to" person (required for stages with fields: ["sent_to"] in workflows.js).
 export const addCampaignActivity = (campaignId, workflow, activity) =>
   post(`/campaigns/${id(campaignId)}/activities`, { workflow, ...activity });
 // "Send to" dropdowns: [{ user_id, name, roles }] of every active user with a role.
@@ -87,6 +87,14 @@ export { getViews, saveViews } from "./savedViews.js"; // frontend-only config, 
 export const getEditingGoLiveCampaigns = () => get("/editing-go-live");
 export const updateEditingGoLiveStatus = (campaignId, workflow, activity) =>
   post(`/editing-go-live/${id(campaignId)}/activities`, { workflow, ...activity });
+
+/* ── PIPELINE SUMMARY ────────────────────────────────────────────────────────── */
+
+// One slim row per campaign (statuses, since dates, times sent back, amount); the page totals them.
+export const getPipelineSummary = () => get("/pipeline-summary");
+// One campaign's statuses + histories for the approval / editor / perf dialogs.
+// Activities from those dialogs use addCampaignActivity / updateCampaign (Home).
+export const getPipelineCampaign = (campaignId) => get(`/pipeline-summary/${id(campaignId)}`);
 
 /* ── META ADS PERFORMANCE ────────────────────────────────────────────────────── */
 

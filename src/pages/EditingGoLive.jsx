@@ -7,7 +7,7 @@ import {
   updateEditingGoLiveStatus,
 } from "../utils/api";
 import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
-import { STATUS_DIALOG_CONFIG } from "../utils/workflows";
+import { STATUS_DIALOG_CONFIG, lockedLabel } from "../utils/workflows";
 
 const MONTHS = [
   ["01", "January"], ["02", "February"], ["03", "March"], ["04", "April"],
@@ -47,17 +47,10 @@ function ensureHistories(campaign) {
           : (campaign.created_at || new Date().toISOString()),
       }];
 
+  // Perf has no history until editor status is Closed — never invent a "Pending" row here.
   const perfHistory = Array.isArray(campaign.perf_team_history)
     ? campaign.perf_team_history
-    : [{
-        user: campaign.created_by || "System import",
-        comment: "",
-        status: campaign.perf_team_status || "Pending",
-        per_live_date: campaign.per_live_date || "",
-        created_at: campaign.per_live_date
-          ? `${campaign.per_live_date}T09:00:00+05:30`
-          : (campaign.created_at || new Date().toISOString()),
-      }];
+    : [];
 
   return {
     ...campaign,
@@ -515,7 +508,10 @@ export default function EditingGoLive() {
               </thead>
 
               <tbody className="text-center">
-                {filteredCampaigns.map(({ campaign, id }) => (
+                {filteredCampaigns.map(({ campaign, id }) => {
+                  // "Waiting for editing" / "Not applicable" until editor status is Closed; "" once perf is open
+                  const perfLocked = lockedLabel(campaign, "perf");
+                  return (
                   <tr
                     className="border-t border-slate-100 text-slate-600 transition hover:bg-slate-50"
                     key={id}
@@ -574,24 +570,36 @@ export default function EditingGoLive() {
                     </td>
 
                     <td className="px-4 py-3">
-                      <button
-                        type="button"
-                        onClick={() => setStatusDialog({ type: "perf", id })}
-                        className={`inline-block rounded-md px-2 py-1 text-[9px] font-bold ring-1 ring-inset transition hover:ring-2 ${statusBadgeClass(campaign.perf_team_status)}`}
-                        title="Update performance team status"
-                      >
-                        {campaign.perf_team_status || "—"}
-                      </button>
+                      {perfLocked ? (
+                        <span
+                          className="inline-block rounded-md bg-slate-50 px-2 py-1 text-[9px] font-semibold text-slate-400 ring-1 ring-inset ring-slate-200"
+                          title={perfLocked === "Not applicable"
+                            ? "Editing was dropped, so the perf team has nothing to do."
+                            : "Perf team can act once editor status is Closed."}
+                        >
+                          {perfLocked}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setStatusDialog({ type: "perf", id })}
+                          className={`inline-block rounded-md px-2 py-1 text-[9px] font-bold ring-1 ring-inset transition hover:ring-2 ${statusBadgeClass(campaign.perf_team_status)}`}
+                          title="Update performance team status"
+                        >
+                          {campaign.perf_team_status || "—"}
+                        </button>
+                      )}
                     </td>
 
                     <td className="px-4 py-3">
-                      {displayDate(campaign.per_live_date)}
+                      {perfLocked ? "—" : displayDate(campaign.per_live_date)}
                     </td>
                     <td className="px-4 py-3">
                       {campaign.ad_rights_days ?? "—"}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

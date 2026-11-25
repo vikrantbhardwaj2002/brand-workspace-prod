@@ -107,17 +107,18 @@ export function seed(db) {
       comment_added, influencer_fee, agency_fee, other_cost,
       editor_assigned_to, editor_assigned_date, editor_assigned_to_remarks, editor_output_url,
       views, likes, comments, shares, reposts, saves,
-      campaign_status, approval_status, editor_status, perf_team_status,
+      approval_status, editor_status, perf_team_status,
       created_at, created_by, modified_at, modified_by)
-    VALUES (${Array(51).fill("?").join(", ")})`);
+    VALUES (${Array(50).fill("?").join(", ")})`);
   const insertHistory = {
-    approval_history: db.prepare(`INSERT INTO approval_history (campaign_id, status, remarks, created_at, created_by, modified_at, modified_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`),
-    editor_status_history: db.prepare(`INSERT INTO editor_status_history (campaign_id, status, editor_output_url, remarks, created_at, created_by, modified_at, modified_by)
+    approval_history: db.prepare(`INSERT INTO approval_history (campaign_id, status, sent_to, remarks, created_at, created_by, modified_at, modified_by)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+    editor_status_history: db.prepare(`INSERT INTO editor_status_history (campaign_id, status, sent_to, editor_output_url, remarks, created_at, created_by, modified_at, modified_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     perf_team_history: db.prepare(`INSERT INTO perf_team_history (campaign_id, status, per_live_date, ads_name, remarks, created_at, created_by, modified_at, modified_by)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   };
+  const setSentTo = db.prepare("UPDATE influencer_campaigns SET approval_sent_to = ?, editor_approval_sent_to = ? WHERE id = ?");
   const insertCouponSale = db.prepare(`INSERT INTO coupon_sales (coupon_code, job_created_at, sale, num_of_orders, coupon_applied, remarks, created_at, created_by, modified_at, modified_by)
     VALUES (?, ?, 0, ?, ?, 'Seeded total from the sample sheet', ?, ?, ?, ?)`);
 
@@ -132,17 +133,23 @@ export function seed(db) {
       yesNo(c.comment_added), orNull(c.influencer_fee), orNull(c.agency_fee), orNull(c.other_cost),
       c.editor_assigned_to ? uid(c.editor_assigned_to) : null, orNull(c.editor_assigned_date), c.editor_assigned_to_remarks ?? "", c.editor_output_url ?? "",
       orNull(c.views), orNull(c.likes), orNull(c.comments), orNull(c.shares), orNull(c.reposts), orNull(c.saves),
-      c.campaign_status || "Pending", c.approval_status || "Pending", c.editor_status || "Pending", c.perf_team_status || "Pending",
+      c.approval_status || "Pending", c.editor_status || "Pending", c.perf_team_status || null, // perf: NULL until editing is Closed
       c.created_at ?? SEED_TIME, uid(c.created_by), c.modified_at ?? SEED_TIME, uid(c.modified_by),
     );
     for (const e of c.approval_history ?? []) {
-      insertHistory.approval_history.run(c.id, e.status, e.comment ?? "", ...audit(uid(e.user), e.created_at));
+      insertHistory.approval_history.run(c.id, e.status, e.sent_to ? uid(e.sent_to) : null, e.comment ?? "", ...audit(uid(e.user), e.created_at));
     }
     for (const e of c.editor_status_history ?? []) {
-      insertHistory.editor_status_history.run(c.id, e.status, e.editor_output_url ?? "", e.comment ?? "", ...audit(uid(e.user), e.created_at));
+      insertHistory.editor_status_history.run(c.id, e.status, e.sent_to ? uid(e.sent_to) : null, e.editor_output_url ?? "", e.comment ?? "", ...audit(uid(e.user), e.created_at));
     }
     for (const e of c.perf_team_history ?? []) {
       insertHistory.perf_team_history.run(c.id, e.status, orNull(e.per_live_date), e.ads_name ?? "", e.comment ?? "", ...audit(uid(e.user), e.created_at));
+    }
+    // "Send to" on the campaign = the person on its latest "Sent for approval" step (as addCampaignActivity does)
+    const lastSentTo = (history) => (history ?? []).filter((e) => e.sent_to).at(-1)?.sent_to;
+    const approvalTo = lastSentTo(c.approval_history), editorTo = lastSentTo(c.editor_status_history);
+    if (approvalTo || editorTo) {
+      setSentTo.run(approvalTo ? uid(approvalTo) : null, editorTo ? uid(editorTo) : null, c.id);
     }
     if (c.coupon_code && (c.coupons_applied != null || c.coupons_redeemed != null)) {
       insertCouponSale.run(c.coupon_code, orNull(c.live_date), Number(c.coupons_redeemed) || 0, Number(c.coupons_applied) || 0, ...audit(systemId));

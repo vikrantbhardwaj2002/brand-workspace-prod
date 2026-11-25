@@ -1,6 +1,6 @@
 
 import React, { useEffect, useMemo, useState } from "react";
-import { WORKFLOWS, currentStage, nextStages, addActivity } from "../utils/workflows";
+import { WORKFLOWS, currentStage, nextStages, addActivity, isWorkflowOpen, isFinalStage } from "../utils/workflows";
 import { toastError, toastSuccess } from "../utils/toast";
 import SendToField, { useSendTo } from "./SendToField";
 
@@ -70,6 +70,13 @@ export default function EditorStatusActivityDialog({
   const stage = currentStage(campaign, workflowKey);
 
   const isPerfTeam = workflowKey === "perf";
+  // Why the form is hidden: workflow not started yet (perf before editing is Closed),
+  // final stage (e.g. perf Dropped → history stays visible, read-only), or the user's role.
+  const noActionsMessage = !isWorkflowOpen(campaign, workflowKey)
+    ? WORKFLOWS[workflowKey].opensWhen.message
+    : isFinalStage(campaign, workflowKey)
+      ? `“${stage}” is final. No more changes can be made.`
+      : "No actions available for your role at this stage.";
 
   const options = useMemo(
     () => nextStages(campaign, workflowKey, roles),
@@ -192,7 +199,7 @@ export default function EditorStatusActivityDialog({
                   stage
                 )}`}
               >
-                {stage}
+                {stage || "Not started"}
               </span>
             </p>
           </div>
@@ -289,7 +296,7 @@ export default function EditorStatusActivityDialog({
 
             {options.length === 0 ? (
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-[11px] text-slate-500">
-                No actions available for your role at this stage.
+                {noActionsMessage}
               </div>
             ) : (
               <>

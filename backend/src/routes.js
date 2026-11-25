@@ -3,7 +3,8 @@
 import { createRouter, badRequest, created } from "./http.js";
 import { login, listUsersWithRoles } from "./services/users.js";
 import {
-  listCampaigns, createCampaign, updateCampaign, addCampaignActivity, toEditingGoLiveRow,
+  listCampaigns, getCampaign, createCampaign, updateCampaign, addCampaignActivity, toEditingGoLiveRow,
+  toPipelineSummaryRow, toPipelineDialogCampaign,
 } from "./services/campaigns.js";
 import {
   listAgencies, createAgency, updateAgency,
@@ -39,6 +40,12 @@ export function buildRoutes() {
   r.get("/editing-go-live", ({ db }) => listCampaigns(db).map(toEditingGoLiveRow));
   r.post("/editing-go-live/:id/activities", ({ db, params, body, me }) =>
     toEditingGoLiveRow(addCampaignActivity(db, idParam(params.id), body, me, { allowedWorkflows: ["editor", "perf"] })));
+
+  // PIPELINE SUMMARY (one slim row per campaign; the page filters and totals in the browser.
+  // /:id = one campaign's statuses + histories for the approval / editor / perf dialogs.
+  // Activities from those dialogs use the Home endpoints above.)
+  r.get("/pipeline-summary", ({ db }) => listCampaigns(db).map(toPipelineSummaryRow));
+  r.get("/pipeline-summary/:id", ({ db, params }) => toPipelineDialogCampaign(getCampaign(db, idParam(params.id))));
 
   // META ADS PERFORMANCE
   r.get("/meta-ads", ({ db }) => listMetaAds(db));

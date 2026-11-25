@@ -5,7 +5,7 @@ import CampaignTable from "../components/CampaignTable";
 import CampaignEditDialog from "../components/CampaignEditDialog";
 import ApprovalDialog from "../components/ApprovalDialog";
 import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
-import { STATUS_DIALOG_CONFIG } from "../utils/workflows";
+import { STATUS_DIALOG_CONFIG, lockedLabel } from "../utils/workflows";
 import ViewConfiguration from "../components/ViewConfiguration";
 
 const homeStyles = ":root{--bg:#f8f7fc;--surface:#fff;--text:#25213a;--muted:#6e6880;--line:#e8e5f2;--accent:#7048e8;--accent-soft:#f3f0ff;--green:#19765c;--green-soft:#e9f4ef;--amber:#93620c;--amber-soft:#fbf3e3;--red:#ad514e;--red-soft:#f9eeed;--teal:#7048e8;--teal-soft:#f3f0ff;--violet:#6d648f;--violet-soft:#f1eff7;--shadow:0 4px 18px rgba(37,33,58,.045)}\n*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif}\n.dashboard-header{background:#fff;border-bottom:1px solid var(--line);padding:20px 3.5%}.header-inner,.dashboard-main{max-width:1540px;margin:0 auto}.brandline{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}h1{font-size:21px;line-height:1.25;margin:0;font-weight:750;letter-spacing:-.35px}.subtitle{font-size:12px;color:var(--muted);margin-top:5px}.period-pill{font-size:11px;color:#4d5f9f;background:var(--accent-soft);border:1px solid #dce4ff;border-radius:30px;padding:7px 11px}\n.dashboard-main{padding:24px 3.5% 42px}.section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:13px}.section-heading h2{font-size:15px;margin:0;font-weight:720}.section-heading p{font-size:11px;color:var(--muted);margin:5px 0 0;line-height:1.5}";
@@ -45,11 +45,13 @@ const getActiveView = () => viewApi().getActiveView?.() || { name: 'Default View
 const currentApproval = (c) => viewApi().currentApproval?.(c) || '';
 // Editor counts as assigned only if the name is filled and not 'Unassigned'.
 const editorAssigned = (c) => { const v = String(c.editor_assigned_to ?? '').trim(); return v !== '' && v.toLowerCase() !== 'unassigned'; };
+// "Waiting for editing" / "Not applicable" while perf has not started; '' once editor status is Closed (workflows.js).
+const perfLocked = (c) => window.__INFLUENCER_DASHBOARD_API__.lockedLabel?.(c, 'perf') || '';
 
 // ---- filters ----
 const filterOptions=[
  ['category','category','All categories'],['poc','poc','All POCs'],
- ['status','campaign_status','All statuses'],['region','region','All regions'],
+ ['region','region','All regions'],
  ['approval','approval_status','All approval statuses']
 ];
 const selectedFilters=Object.fromEntries(filterOptions.map(([id])=>[id,[]]));
@@ -63,8 +65,7 @@ let selectedMonths=[],selectedYears=[defaultYear];
 
 function filterValues(key){
  const values=unique(key);
- if(key==='campaign_status') ['Pending','Locked','Live','Rejected','Dropped'].forEach(v=>{if(!values.some(x=>String(x).toLowerCase()===v.toLowerCase()))values.push(v);});
- if(key==='approval_status') ['Pending','Sent for approval','Changes Requested','Rejected','Dropped','Approved'].forEach(v=>{if(!values.some(x=>String(x).toLowerCase()===v.toLowerCase()))values.push(v);});
+ if(key==='approval_status') ['Pending','Sent for approval','Changes Requested','Rejected','Dropped','Approved','Live'].forEach(v=>{if(!values.some(x=>String(x).toLowerCase()===v.toLowerCase()))values.push(v);});
  return values.sort((a,b)=>String(a).localeCompare(String(b)));
 }
 function dropdownSummary(selected,placeholder){
@@ -141,8 +142,7 @@ window.__INFLUENCER_DASHBOARD_API__.getCampaigns = () => campaigns;
 
 function dateLabel(value){if(!value)return '—';const d=new Date(value+'T00:00:00');return isNaN(d)?escapeHtml(value):d.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'});}
 function timestampLabel(value){if(!value)return '—';const d=new Date(value);return isNaN(d)?escapeHtml(value):d.toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});}
-function statusClass(status){const s=String(status||'').toLowerCase();return s==='live'?'status-live':s==='locked'?'status-locked':s==='pending'?'status-pending':s==='rejected'?'status-rejected':s==='dropped'?'status-dropped':s==='completed'?'status-completed':s==='cancelled'?'status-cancelled':'';}
-function approvalClass(status){const s=String(status||'').toLowerCase();const map={'approved':'approval-approved','pending':'approval-pending','sent for approval':'approval-sent','changes requested':'approval-changes','rejected':'approval-rejected','dropped':'approval-dropped','cancelled':'approval-cancelled'};return map[s]||'';}
+function approvalClass(status){const s=String(status||'').toLowerCase();const map={'approved':'approval-approved','live':'status-live','pending':'approval-pending','sent for approval':'approval-sent','changes requested':'approval-changes','rejected':'approval-rejected','dropped':'approval-dropped','cancelled':'approval-cancelled'};return map[s]||'';}
 function pipelineClass(status){const s=String(status||'').toLowerCase();const map={'pending':'approval-pending','wip':'status-locked','sent for approval':'approval-sent','changes requested':'approval-changes','closed':'approval-approved','live':'status-live','rejected':'approval-rejected','dropped':'approval-dropped'};return map[s]||'';}
 function campaignSpend(c){return (Number(c.influencer_fee)||0)+(Number(c.agency_fee)||0)+(Number(c.other_cost)||0);}
 
@@ -161,7 +161,6 @@ function renderCell(id,c,index){
  if(id==='influencer_name')return influencerCell(c);
  if(id==='live_date')return liveDateCell(c);
  if(id==='category_services')return \`\${escapeHtml(c.category||'—')}<div class="handle">\${escapeHtml(c.services||'—')}</div>\`;
- if(id==='campaign_status')return \`<span class="tag \${statusClass(c.campaign_status)}">\${escapeHtml(c.campaign_status||'—')}</span>\`;
  if(id==='approval_status'){const s=currentApproval(c);return \`<button class="approval-trigger" type="button" data-approval="\${index}"><span class="tag \${approvalClass(s)}">\${escapeHtml(s||'Add status')}</span></button>\`;}
  if(id==='influencer_fee'||id==='agency_fee'||id==='other_cost')return c[id]!==''&&c[id]!=null?money(c[id]):'—';
  if(id==='follower_count')return c[id]!==''&&c[id]!=null?escapeHtml(fmtFollowers(c[id])):'—';
@@ -170,7 +169,10 @@ function renderCell(id,c,index){
  if((id==='editor_assigned_to'||id==='editor_status')&&!editorAssigned(c))return '';
  if(id==='editor_assigned_to')return \`<button class="approval-trigger" type="button" data-status="editor:\${index}"><span class="tag editor-badge">\${escapeHtml(c[id]||'Add status')}</span></button>\`;
  if(id==='editor_status')return \`<button class="approval-trigger" type="button" data-status="editor:\${index}"><span class="tag \${pipelineClass(c[id])}">\${escapeHtml(c[id]||'Add status')}</span></button>\`;
- if(id==='perf_team_status')return \`<button class="approval-trigger" type="button" data-status="perf:\${index}"><span class="tag \${pipelineClass(c[id])}">\${escapeHtml(c[id]||'Add status')}</span></button>\`;
+ // Perf starts only when editor status is Closed: until then a grey, non-clickable label.
+ if(id==='perf_team_status'&&perfLocked(c))return \`<span class="tag" style="opacity:.6">\${escapeHtml(perfLocked(c))}</span>\`;
+ if(id==='per_live_date'&&perfLocked(c))return '—';
+ if(id==='perf_team_status')return \`<button class="approval-trigger" type="button" data-status="perf:\${index}"><span class="tag \${pipelineClass(c[id])}">\${escapeHtml(c[id]||'—')}</span></button>\`;
  if(id==='profile_url'||id==='video_link')return c[id]?\`<a class="date-link" href="\${escapeHtml(c[id])}" target="_blank" rel="noopener noreferrer">Open ↗</a>\`:'—';
  const metric=getMetricById(id);if(metric)return calculateMetric(c,metric);
  return c[id]!==''&&c[id]!=null?escapeHtml(c[id]):'—';
@@ -278,7 +280,7 @@ export default function Home() {
 
         setCurrentUser(me);
         window.__INFLUENCER_DASHBOARD_DATA__ = { campaigns, views, user: me };
-        window.__INFLUENCER_DASHBOARD_API__ = { updateCampaign, saveViews };
+        window.__INFLUENCER_DASHBOARD_API__ = { updateCampaign, saveViews, lockedLabel };
 
         // Let ViewConfiguration hydrate from window globals before the script runs.
         window.dispatchEvent(new CustomEvent("brand-workspace:data-ready"));
@@ -349,6 +351,8 @@ export default function Home() {
     }));
   };
 
+  // `activity` already carries any stage fields (e.g. "Live" → live_date + video_link);
+  // the server saves them on the campaign together with the step, in one call.
   const handleApprovalActivity = async (activity) => {
     if (approvalIndex === null || approvalIndex === undefined) return;
     const localCampaigns = window.__INFLUENCER_DASHBOARD_DATA__?.campaigns;

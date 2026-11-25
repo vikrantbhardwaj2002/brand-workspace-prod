@@ -5,6 +5,7 @@ import Footer from "./components/Footer";
 import Home from "./pages/Home";
 import AddInfluencerCampaign from "./pages/AddInfluencerCampaign";
 import EditingGoLive from "./pages/EditingGoLive";
+import PipelineSummary from "./pages/PipelineSummary";
 import MetaAdsPerformance from "./pages/MetaAdsPerformance";
 import BlankPage from "./pages/BlankPage";
 import AgencyDetails from "./pages/AgencyDetails";
@@ -18,6 +19,7 @@ const routeTitles = {
   "/": "Home",
   "/home": "Home",
   "/add-influencer-campaign": "Add Campaign",
+  "/pipeline-summary": "Pipeline Summary",
   "/editing-go-live": "Editing & Go-Live",
   "/meta-ads-performance": "Meta Ads Performance",
   "/agency-details": "Agency Details",
@@ -103,6 +105,7 @@ export default function App() {
   let page = <BlankPage />;
   if (pathname === "/" || pathname === "/home") page = <Home />;
   else if (pathname === "/add-influencer-campaign") page = <AddInfluencerCampaign onNavigate={navigate} />;
+  else if (pathname === "/pipeline-summary") page = <PipelineSummary />;
   else if (pathname === "/editing-go-live") page = <EditingGoLive />;
   else if (pathname === "/meta-ads-performance") page = <MetaAdsPerformance />;
   else if (pathname === "/agency-details") page = <AgencyDetails />;

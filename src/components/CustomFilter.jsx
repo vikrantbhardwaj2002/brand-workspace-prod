@@ -22,7 +22,6 @@ const MULTI_FILTERS = [
   { key: "category", field: "category", label: "Category", all: "All categories", primary: true },
   { key: "poc", field: "poc", label: "POC", all: "All POCs" },
   { key: "service", field: "services", label: "Service", all: "All services" },
-  { key: "status", field: "campaign_status", label: "Campaign status", all: "All statuses" },
   { key: "platform", field: "platform", label: "Platform", all: "All platforms" },
   { key: "tier", field: "influencer_tier", label: "Influencer tier", all: "All tiers" },
   { key: "agency", field: "agency_source", label: "Agency source", all: "All agencies" },

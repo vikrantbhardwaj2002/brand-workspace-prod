@@ -123,13 +123,13 @@ CREATE TABLE IF NOT EXISTS influencer_campaigns (
   reposts                    INTEGER,
   saves                      INTEGER,
   -- current status (each workflow status always equals the last row of its history table)
-  campaign_status            TEXT NOT NULL DEFAULT 'Pending',
-  approval_status            TEXT NOT NULL DEFAULT 'Pending',
+  approval_status            TEXT NOT NULL DEFAULT 'Pending',  -- … Approved (= "Locked") → Live (post is live)
   approval_sent_to           INTEGER REFERENCES users(id),  -- influencer lead it was last sent to for approval
   editor_status              TEXT NOT NULL DEFAULT 'Pending',
   editor_approval_sent_to    INTEGER REFERENCES users(id),  -- editor lead it was last sent to for approval
                                                             -- (not editor_assigned_to = the editor doing the work)
-  perf_team_status           TEXT NOT NULL DEFAULT 'Pending',
+  perf_team_status           TEXT,                      -- NULL (no perf history) until editor_status is Closed,
+                                                        -- then starts at 'Pending'; stays NULL if editing is Dropped
   -- audit
   remarks                    TEXT NOT NULL DEFAULT '',
   created_at                 TEXT NOT NULL,
