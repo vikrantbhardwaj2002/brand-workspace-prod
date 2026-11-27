@@ -14,11 +14,10 @@ import {
   metaAdsPerformance as seedMetaAds,
   serviceCatalog as seedServiceCatalog,
 } from "./sampleData.js";
-import { storedPassword } from "../auth.js";
+import { storedPassword } from "../passwords.js";
 
 const SEED_TIME = "2026-01-01T09:00:00+05:30";
 const DEMO_PASSWORD = "demo123";
-export const SAMPLE_PASSWORDS = ["admin123", DEMO_PASSWORD]; // stored in plain text (see auth.js)
 const EDITOR_NAMES = ["Aarav Sharma", "Priya Mehta", "Karan Verma"]; // options in the Edit Campaign dialog
 
 const emailFor = (name) => `${String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, ".").replace(/^\.|\.$/g, "")}@yesmadam.com`;

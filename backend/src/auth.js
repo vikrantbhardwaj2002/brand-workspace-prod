@@ -1,66 +1,56 @@
-// Passwords and JWT tokens (HS256) using only node:crypto.
-// The token payload { sub, name, email, roles, iat, exp } is exactly what the frontend
-// reads in src/utils/auth.js (parseToken), so a real backend must issue the same shape.
-//
-// PASSWORDS ARE STORED IN PLAIN TEXT in this dummy backend (users.password_hash holds the
-// password itself) so they can be read straight from the database. A production backend must
-// store a real hash (bcrypt / scrypt / argon2) in that column instead.
-import crypto from "node:crypto";
-import { config } from "./config.js";
+// Sign-in tokens: JWT (HS256) made with Web Crypto (crypto.subtle), which Node, browsers and
+// Cloudflare Workers all have. The payload { sub, name, email, roles, iat, exp } is exactly what the
+// frontend reads in frontend/src/utils/auth.js (parseToken), so a real backend must issue the same shape.
+// Passwords are in passwords.js.
 import { HttpError } from "./http.js";
+import { toBase64Url, fromBase64Url, bytesToText } from "./base64.js";
 
-// Value written to users.password_hash.
-export const storedPassword = (password) => String(password);
+const encoder = new TextEncoder();
+const hmacKeys = new Map(); // secret → CryptoKey (imported once)
 
-// True when `password` matches what is stored. Also accepts rows written earlier as
-// "scrypt$<salt>$<hash>" (before plain text); login converts those to plain text.
-export function verifyPassword(password, stored) {
-  const value = String(stored ?? "");
-  if (!value) return false;
-  if (!value.startsWith("scrypt$")) return String(password) === value;
-  const [, salt, hash] = value.split("$");
-  if (!salt || !hash) return false;
-  const candidate = crypto.scryptSync(String(password), salt, 32);
-  const expected = Buffer.from(hash, "hex");
-  return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
+function hmacKey(secret) {
+  if (!hmacKeys.has(secret)) {
+    hmacKeys.set(secret, crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]));
+  }
+  return hmacKeys.get(secret);
 }
-export const isOldHashedPassword = (stored) => String(stored ?? "").startsWith("scrypt$");
 
-const b64url = (value) => Buffer.from(typeof value === "string" ? value : JSON.stringify(value)).toString("base64url");
-const sign = (data) => crypto.createHmac("sha256", config.jwtSecret).update(data).digest("base64url");
-
-export function issueToken(user) {
+export async function issueToken(user, config) {
   const now = Math.floor(Date.now() / 1000);
-  const header = b64url({ alg: "HS256", typ: "JWT" });
-  const payload = b64url({
+  const header = toBase64Url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const payload = toBase64Url(JSON.stringify({
     sub: user.id, name: user.name, email: user.email, roles: user.roles,
     iat: now, exp: now + config.tokenTtlSeconds,
-  });
-  return `${header}.${payload}.${sign(`${header}.${payload}`)}`;
+  }));
+  const signature = await crypto.subtle.sign("HMAC", await hmacKey(config.jwtSecret), encoder.encode(`${header}.${payload}`));
+  return `${header}.${payload}.${toBase64Url(new Uint8Array(signature))}`;
 }
 
-export function verifyToken(token) {
+// The claims of a correctly signed, unexpired token; null for anything else.
+// crypto.subtle.verify compares the signature in constant time.
+export async function verifyToken(token, config) {
   const [header, payload, signature] = String(token ?? "").split(".");
   if (!header || !payload || !signature) return null;
-  const expected = sign(`${header}.${payload}`);
-  if (signature.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return null;
   try {
-    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    const valid = await crypto.subtle.verify("HMAC", await hmacKey(config.jwtSecret),
+      fromBase64Url(signature), encoder.encode(`${header}.${payload}`));
+    if (!valid) return null;
+    const claims = JSON.parse(bytesToText(fromBase64Url(payload)));
     if (!claims.exp || claims.exp < Date.now() / 1000) return null;
     return claims;
   } catch {
-    return null;
+    return null; // not base64url / not JSON
   }
 }
 
-// Every route except POST /auth/login needs a valid "Authorization: Bearer <token>".
+// Every route except POST /auth/login and GET /health needs "Authorization: Bearer <token>".
 // The user is re-read from the database so a deactivated user or a changed role takes effect at once.
-export function requireUser(req, db) {
-  const match = /^Bearer (.+)$/i.exec(req.headers.authorization ?? "");
-  const claims = match && verifyToken(match[1]);
+export async function requireUser(authorization, db, config) {
+  const match = /^Bearer (.+)$/i.exec(authorization ?? "");
+  const claims = match && (await verifyToken(match[1], config));
   if (!claims) throw new HttpError(401, "UNAUTHORIZED", "Please sign in again.");
-  const user = db.prepare("SELECT id, name, email, is_active FROM users WHERE id = ?").get(claims.sub);
+  const user = await db.get("SELECT id, name, email, is_active FROM users WHERE id = ?", claims.sub);
   if (!user || !user.is_active) throw new HttpError(401, "UNAUTHORIZED", "Please sign in again.");
-  const roles = db.prepare("SELECT role FROM user_roles WHERE user_id = ? ORDER BY role").all(user.id).map((r) => r.role);
+  const roles = (await db.all("SELECT role FROM user_roles WHERE user_id = ? ORDER BY role", user.id)).map((r) => r.role);
   return { id: user.id, name: user.name, email: user.email, roles };
 }

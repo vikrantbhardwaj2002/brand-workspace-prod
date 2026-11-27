@@ -1,6 +1,6 @@
 // Agencies, categories & services, and Meta Ads.
 import { badRequest, conflict, notFound } from "../http.js";
-import { nowIso } from "../db/index.js";
+import { nowIso } from "../db/database.js";
 
 const auditCols = (alias) => `
   ${alias}.created_at, cu.name AS created_by, ${alias}.modified_at, mu.name AS modified_by`;
@@ -15,7 +15,7 @@ const clean = (v) => String(v ?? "").trim();
 const SELECT_AGENCIES = `SELECT a.id, a.agency_name, a.poc, a.mobile_number, a.is_active, a.remarks, ${auditCols("a")}
   FROM agencies a ${auditJoins("a")}`;
 
-export const listAgencies = (db) => db.prepare(`${SELECT_AGENCIES} ORDER BY a.created_at DESC, a.id DESC`).all().map(plain);
+export const listAgencies = async (db) => (await db.all(`${SELECT_AGENCIES} ORDER BY a.created_at DESC, a.id DESC`)).map(plain);
 
 function agencyInput(input) {
   const agency = {
@@ -29,83 +29,86 @@ function agencyInput(input) {
   return agency;
 }
 
-function assertAgencyNameFree(db, name, id = null) {
-  const taken = db.prepare("SELECT id FROM agencies WHERE agency_name = ? COLLATE NOCASE AND id IS NOT ?").get(name, id);
+async function assertAgencyNameFree(db, name, id = null) {
+  const taken = await db.get("SELECT id FROM agencies WHERE agency_name = ? COLLATE NOCASE AND id IS NOT ?", name, id);
   if (taken) throw conflict(`Agency "${name}" already exists.`);
 }
 
-export function createAgency(db, input, me) {
+export async function createAgency(db, input, me) {
   const agency = agencyInput(input);
-  assertAgencyNameFree(db, agency.agency_name);
+  await assertAgencyNameFree(db, agency.agency_name);
   const now = nowIso();
-  const id = Number(db.prepare(`INSERT INTO agencies (agency_name, poc, mobile_number, created_at, created_by, modified_at, modified_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`).run(agency.agency_name, agency.poc, agency.mobile_number, now, me.id, now, me.id).lastInsertRowid);
-  return plain(db.prepare(`${SELECT_AGENCIES} WHERE a.id = ?`).get(id));
+  const { lastRowId: id } = await db.run(`INSERT INTO agencies (agency_name, poc, mobile_number, created_at, created_by, modified_at, modified_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`, agency.agency_name, agency.poc, agency.mobile_number, now, me.id, now, me.id);
+  return plain(await db.get(`${SELECT_AGENCIES} WHERE a.id = ?`, id));
 }
 
-export function updateAgency(db, id, input, me) {
-  if (!db.prepare("SELECT id FROM agencies WHERE id = ?").get(id)) throw notFound("Agency not found.");
+export async function updateAgency(db, id, input, me) {
+  if (!(await db.get("SELECT id FROM agencies WHERE id = ?", id))) throw notFound("Agency not found.");
   const agency = agencyInput(input);
-  assertAgencyNameFree(db, agency.agency_name, id);
-  db.prepare(`UPDATE agencies SET agency_name = ?, poc = ?, mobile_number = ?, modified_at = ?, modified_by = ? WHERE id = ?`)
-    .run(agency.agency_name, agency.poc, agency.mobile_number, nowIso(), me.id, id);
-  return plain(db.prepare(`${SELECT_AGENCIES} WHERE a.id = ?`).get(id));
+  await assertAgencyNameFree(db, agency.agency_name, id);
+  await db.run(`UPDATE agencies SET agency_name = ?, poc = ?, mobile_number = ?, modified_at = ?, modified_by = ? WHERE id = ?`,
+    agency.agency_name, agency.poc, agency.mobile_number, nowIso(), me.id, id);
+  return plain(await db.get(`${SELECT_AGENCIES} WHERE a.id = ?`, id));
 }
 
 /* ── Categories & services ────────────────────────────────────────────────── */
 
 // GET /services — dropdown data for Add / Edit Campaign: active services in active categories.
-export const listActiveServiceCatalog = (db) => db.prepare(`
+const withActiveFlag = (rows) => rows.map((row) => ({ ...row, is_active: row.is_active === 1 }));
+
+export const listActiveServiceCatalog = async (db) => withActiveFlag(await db.all(`
   SELECT s.id, c.name AS category, s.service_name, s.is_active
   FROM services s JOIN categories c ON c.id = s.category_id
   WHERE s.is_active = 1 AND c.is_active = 1
-  ORDER BY s.sort_order, s.id`).all().map((row) => ({ ...row, is_active: row.is_active === 1 }));
+  ORDER BY s.sort_order, s.id`));
 
-export const listCategories = (db) => db.prepare(`
+export const listCategories = async (db) => withActiveFlag(await db.all(`
   SELECT c.id, c.name, c.is_active, c.sort_order, c.remarks, ${auditCols("c")},
          (SELECT COUNT(*) FROM services s WHERE s.category_id = c.id) AS service_count
   FROM categories c ${auditJoins("c")}
-  ORDER BY c.sort_order, c.id`).all().map((row) => ({ ...row, is_active: row.is_active === 1 }));
+  ORDER BY c.sort_order, c.id`));
 
 // GET /services/all — every service, including inactive ones.
-export const listAllServices = (db) => db.prepare(`
+export const listAllServices = async (db) => withActiveFlag(await db.all(`
   SELECT s.id, s.category_id, s.service_name, s.is_active, s.sort_order, s.remarks, ${auditCols("s")},
          cat.name AS category
   FROM services s JOIN categories cat ON cat.id = s.category_id ${auditJoins("s")}
-  ORDER BY s.sort_order, s.id`).all().map((row) => ({ ...row, is_active: row.is_active === 1 }));
+  ORDER BY s.sort_order, s.id`));
 
-export function createCategory(db, input, me) {
+// sort_order = one more than the highest so far, worked out inside the INSERT itself.
+export async function createCategory(db, input, me) {
   const name = clean(input.name);
   if (!name) throw badRequest("Category name is required.");
-  if (db.prepare("SELECT id FROM categories WHERE name = ? COLLATE NOCASE").get(name)) throw conflict(`Category "${name}" already exists.`);
+  if (await db.get("SELECT id FROM categories WHERE name = ? COLLATE NOCASE", name)) throw conflict(`Category "${name}" already exists.`);
   const now = nowIso();
-  const sortOrder = db.prepare("SELECT COALESCE(MAX(sort_order), 0) + 1 AS next FROM categories").get().next;
-  const id = Number(db.prepare(`INSERT INTO categories (name, is_active, sort_order, remarks, created_at, created_by, modified_at, modified_by)
-    VALUES (?, 1, ?, ?, ?, ?, ?, ?)`).run(name, sortOrder, clean(input.remarks), now, me.id, now, me.id).lastInsertRowid);
-  return listCategories(db).find((c) => c.id === id);
+  const { lastRowId: id } = await db.run(`INSERT INTO categories (name, is_active, sort_order, remarks, created_at, created_by, modified_at, modified_by)
+    VALUES (?, 1, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM categories), ?, ?, ?, ?, ?)`,
+    name, clean(input.remarks), now, me.id, now, me.id);
+  return (await listCategories(db)).find((c) => c.id === id);
 }
 
-export function createService(db, input, me) {
+export async function createService(db, input, me) {
   const categoryId = Number(input.category_id);
-  const category = db.prepare("SELECT id, name FROM categories WHERE id = ?").get(categoryId);
+  const category = await db.get("SELECT id, name FROM categories WHERE id = ?", categoryId);
   if (!category) throw badRequest("Select a category.");
   const serviceName = clean(input.service_name);
   if (!serviceName) throw badRequest("Service name is required.");
-  if (db.prepare("SELECT id FROM services WHERE category_id = ? AND service_name = ? COLLATE NOCASE").get(categoryId, serviceName)) {
+  if (await db.get("SELECT id FROM services WHERE category_id = ? AND service_name = ? COLLATE NOCASE", categoryId, serviceName)) {
     throw conflict(`"${serviceName}" already exists in ${category.name}.`);
   }
   const now = nowIso();
-  const sortOrder = db.prepare("SELECT COALESCE(MAX(sort_order), 0) + 1 AS next FROM services").get().next;
-  const id = Number(db.prepare(`INSERT INTO services (category_id, service_name, is_active, sort_order, remarks, created_at, created_by, modified_at, modified_by)
-    VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)`).run(categoryId, serviceName, sortOrder, clean(input.remarks), now, me.id, now, me.id).lastInsertRowid);
-  return listAllServices(db).find((s) => s.id === id);
+  const { lastRowId: id } = await db.run(`INSERT INTO services (category_id, service_name, is_active, sort_order, remarks, created_at, created_by, modified_at, modified_by)
+    VALUES (?, ?, 1, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM services), ?, ?, ?, ?, ?)`,
+    categoryId, serviceName, clean(input.remarks), now, me.id, now, me.id);
+  return (await listAllServices(db)).find((s) => s.id === id);
 }
 
 /* ── Meta Ads (view only) ─────────────────────────────────────────────────── */
 
 // Influencer name, influencer live date and video link come from the campaign (not stored twice).
-export const listMetaAds = (db) => db.prepare(`
+export const listMetaAds = async (db) => (await db.all(`
   SELECT m.platform, m.campaign_id, c.influencer_name, c.live_date AS inf_live_date, m.perf_live_date, c.video_link,
          m.spends, m.ctr, m.cpv, m.cpi, m.cpr, m.cpla, m.hook_pct, m.hold_pct, m.vtr25, m.vtr50, m.vtr100
   FROM meta_ads_performance m JOIN influencer_campaigns c ON c.id = m.campaign_id
-  ORDER BY m.id`).all().map(plain);
+  ORDER BY m.id`)).map(plain);

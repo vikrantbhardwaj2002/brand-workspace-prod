@@ -1,2 +1,11 @@
 # Local SQLite database (re-created with sample data on start)
 data/
+
+# Cloudflare: local D1 copy, local secrets (JWT_SECRET for `npm run cf:dev`), data export and backups
+.wrangler/
+.dev.vars
+node_modules/
+d1-import.sql
+set-password.sql
+new-user.sql
+backup.sql

@@ -20,14 +20,14 @@ const idParam = (value) => {
 
 export const PUBLIC_ROUTES = new Set(["POST /auth/login", "GET /health"]);
 
+// Handlers get { db, config, params, query, body, me } and may be async (the router awaits them).
 export function buildRoutes() {
   const r = createRouter();
 
   r.get("/health", () => ({ ok: true }));
 
   // LOGIN (all pages)
-  r.post("/auth/login", ({ db, body }) => login(db, body));
-  r.get("/auth/me", ({ me }) => me);
+  r.post("/auth/login", ({ db, body, config }) => login(db, body, config));
   r.get("/users/roles", ({ db }) => listUsersWithRoles(db)); // "Send to" dropdowns (filtered by workflows.js)
 
   // HOME (dashboard + Edit Campaign dialog + approval / status dialogs)
@@ -37,32 +37,32 @@ export function buildRoutes() {
   r.get("/services", ({ db }) => listActiveServiceCatalog(db));
 
   // EDITING & GO-LIVE (its own calls: only the columns it shows; only editor / perf activities)
-  r.get("/editing-go-live", ({ db }) => listCampaigns(db).map(toEditingGoLiveRow));
-  r.post("/editing-go-live/:id/activities", ({ db, params, body, me }) =>
-    toEditingGoLiveRow(addCampaignActivity(db, idParam(params.id), body, me, { allowedWorkflows: ["editor", "perf"] })));
+  r.get("/editing-go-live", async ({ db }) => (await listCampaigns(db)).map(toEditingGoLiveRow));
+  r.post("/editing-go-live/:id/activities", async ({ db, params, body, me }) =>
+    toEditingGoLiveRow(await addCampaignActivity(db, idParam(params.id), body, me, { allowedWorkflows: ["editor", "perf"] })));
 
   // PIPELINE SUMMARY (one slim row per campaign; the page filters and totals in the browser.
   // /:id = one campaign's statuses + histories for the approval / editor / perf dialogs.
   // Activities from those dialogs use the Home endpoints above.)
-  r.get("/pipeline-summary", ({ db }) => listCampaigns(db).map(toPipelineSummaryRow));
-  r.get("/pipeline-summary/:id", ({ db, params }) => toPipelineDialogCampaign(getCampaign(db, idParam(params.id))));
+  r.get("/pipeline-summary", async ({ db }) => (await listCampaigns(db)).map(toPipelineSummaryRow));
+  r.get("/pipeline-summary/:id", async ({ db, params }) => toPipelineDialogCampaign(await getCampaign(db, idParam(params.id))));
 
   // META ADS PERFORMANCE
   r.get("/meta-ads", ({ db }) => listMetaAds(db));
 
   // ADD CAMPAIGN
-  r.post("/campaigns", ({ db, body, me }) => created(createCampaign(db, body, me)));
+  r.post("/campaigns", async ({ db, body, me }) => created(await createCampaign(db, body, me)));
 
   // AGENCIES
   r.get("/agencies", ({ db }) => listAgencies(db));
-  r.post("/agencies", ({ db, body, me }) => created(createAgency(db, body, me)));
+  r.post("/agencies", async ({ db, body, me }) => created(await createAgency(db, body, me)));
   r.patch("/agencies/:id", ({ db, params, body, me }) => updateAgency(db, idParam(params.id), body, me));
 
   // CATEGORIES & SERVICES
   r.get("/categories", ({ db }) => listCategories(db));
-  r.post("/categories", ({ db, body, me }) => created(createCategory(db, body, me)));
+  r.post("/categories", async ({ db, body, me }) => created(await createCategory(db, body, me)));
   r.get("/services/all", ({ db }) => listAllServices(db));
-  r.post("/services", ({ db, body, me }) => created(createService(db, body, me)));
+  r.post("/services", async ({ db, body, me }) => created(await createService(db, body, me)));
 
   return r;
 }

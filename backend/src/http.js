@@ -1,7 +1,7 @@
 // Tiny HTTP helpers: a router with "/campaigns/:id" style paths, JSON in/out and one error format.
 //
 // Every error response looks like:  { "error": { "code": "NOT_FOUND", "message": "Campaign not found." } }
-// The frontend (src/utils/api.js) shows error.message in the red toast.
+// The frontend (frontend/src/utils/api.js) shows error.message in the red toast.
 
 export class HttpError extends Error {
   constructor(status, code, message) {
@@ -41,25 +41,24 @@ export function createRouter() {
   };
 }
 
-export async function readJson(req, limitBytes = 1_000_000) {
-  let size = 0;
-  const chunks = [];
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limitBytes) throw new HttpError(413, "PAYLOAD_TOO_LARGE", "Request body is too large.");
-    chunks.push(chunk);
-  }
-  if (!chunks.length) return {};
+const MAX_BODY_BYTES = 1_000_000;
+
+// The JSON object in a Fetch API Request body ({} when empty).
+export async function readJson(request) {
+  if (Number(request.headers.get("Content-Length") || 0) > MAX_BODY_BYTES) throw tooLarge();
+  const text = await request.text();
+  if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) throw tooLarge();
+  if (!text) return {};
   try {
-    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const body = JSON.parse(text);
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
     return body;
   } catch {
     throw badRequest("Request body must be a JSON object.");
   }
 }
+const tooLarge = () => new HttpError(413, "PAYLOAD_TOO_LARGE", "Request body is too large.");
 
-export function sendJson(res, status, body, headers = {}) {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", ...headers });
-  res.end(body === undefined ? "" : JSON.stringify(body));
-}
+export const jsonResponse = (status, body, headers = {}) =>
+  new Response(body === undefined ? null : JSON.stringify(body),
+    { status, headers: { "Content-Type": "application/json; charset=utf-8", ...headers } });

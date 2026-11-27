@@ -1,62 +1,60 @@
-// Brand Workspace dummy backend: Node's built-in http server + SQLite (node:sqlite).
-// No npm packages needed. Start with:  npm run backend   (from the project root)
+// Node entry: serves the API (app.js) with Node's built-in http server and the SQLite file
+// (node:sqlite). No npm packages needed. Used for local development and the tests; production
+// runs the same app.js on Cloudflare Workers.
+//
+//   node backend/src/server.js         needs JWT_SECRET (32+ characters)
+//   node backend/src/server.js --dev   local only: falls back to a fixed development secret
+//   (npm run backend = the --dev form)
 import http from "node:http";
 import { pathToFileURL } from "node:url";
-import { config } from "./config.js";
-import { openDatabase } from "./db/index.js";
-import { requireUser } from "./auth.js";
-import { HttpError, isCreated, readJson, sendJson } from "./http.js";
-import { buildRoutes, PUBLIC_ROUTES } from "./routes.js";
+import { loadConfig, startupProblem } from "./config.js";
+import { openDatabase, DEFAULT_DB_PATH } from "./db/index.js";
+import { handleRequest } from "./app.js";
 
-export function createServer({ db = openDatabase(), log = console } = {}) {
-  const router = buildRoutes();
-
+export function createServer({ db = openDatabase(), config = loadConfig(process.env), log = console } = {}) {
   const server = http.createServer(async (req, res) => {
-    const origin = req.headers.origin;
-    const cors = origin && config.corsOrigins.includes(origin)
-      ? { "Access-Control-Allow-Origin": origin, "Vary": "Origin" }
-      : {};
-    if (req.method === "OPTIONS") {
-      res.writeHead(204, { ...cors, "Access-Control-Allow-Methods": "GET,POST,PATCH,OPTIONS", "Access-Control-Allow-Headers": "Authorization,Content-Type", "Access-Control-Max-Age": "600" });
-      return res.end();
-    }
-
     try {
-      const url = new URL(req.url, "http://localhost");
-      if (!url.pathname.startsWith(config.apiPrefix)) throw new HttpError(404, "NOT_FOUND", "Not found.");
-      const path = url.pathname.slice(config.apiPrefix.length) || "/";
-      const match = router.match(req.method, path);
-      if (match === "METHOD_NOT_ALLOWED") throw new HttpError(405, "METHOD_NOT_ALLOWED", "Method not allowed.");
-      if (!match) throw new HttpError(404, "NOT_FOUND", "Not found.");
-
-      const isPublic = [...PUBLIC_ROUTES].some((route) => {
-        const [method, pattern] = route.split(" ");
-        return method === req.method && pattern === path.replace(/\/$/, "");
-      });
-      const me = isPublic ? null : requireUser(req, db);
-      const body = req.method === "GET" ? {} : await readJson(req);
-
-      const result = await match.handler({ db, params: match.params, query: url.searchParams, body, me });
-      if (isCreated(result)) sendJson(res, 201, result.body, cors);
-      else sendJson(res, 200, result, cors);
+      const response = await handleRequest(await toFetchRequest(req), { db, config, log });
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(Buffer.from(await response.arrayBuffer()));
     } catch (error) {
-      if (error instanceof HttpError) {
-        sendJson(res, error.status, { error: { code: error.code, message: error.message } }, cors);
-      } else {
-        log.error?.(error);
-        sendJson(res, 500, { error: { code: "INTERNAL_ERROR", message: "Something went wrong on the server." } }, cors);
-      }
+      log.error?.(error);
+      res.writeHead(500).end();
     }
   });
-  server.db = db;
+  server.db = db; // the tests read and change rows directly
   return server;
 }
 
-// Run directly: node backend/src/server.js
+// Node's request (IncomingMessage) → a Fetch API Request, which is what app.js takes.
+async function toFetchRequest(req) {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) {
+    for (const v of [value].flat()) headers.append(name, v);
+  }
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const hasBody = req.method !== "GET" && req.method !== "HEAD" && chunks.length > 0;
+  return new Request(`http://${req.headers.host ?? "localhost"}${req.url}`, {
+    method: req.method,
+    headers,
+    body: hasBody ? Buffer.concat(chunks) : undefined,
+  });
+}
+
+// Run directly: node backend/src/server.js [--dev]
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const server = createServer();
-  server.listen(config.port, () => {
-    console.log(`Brand Workspace API ready on http://localhost:${config.port}${config.apiPrefix}`);
-    console.log(`Database: ${config.dbPath}`);
+  const devMode = process.argv.includes("--dev");
+  const problem = startupProblem(process.env, { devMode });
+  if (problem) {
+    console.error(`Not starting: ${problem}`);
+    process.exit(1);
+  }
+  if (devMode && !process.env.JWT_SECRET) console.warn("Using the development JWT secret (--dev). Never use --dev on a shared server.");
+  const port = Number(process.env.PORT || 4000);
+  const config = loadConfig(process.env);
+  createServer({ config }).listen(port, () => {
+    console.log(`Brand Workspace API ready on http://localhost:${port}${config.apiPrefix}`);
+    console.log(`Database: ${DEFAULT_DB_PATH}`);
   });
 }

@@ -1,4 +1,8 @@
-// Adds columns introduced after a database was first created. schema.sql only creates tables
+// LEGACY: only for local / browser databases made before backend/migrations/ existed. Cloudflare D1
+// starts from migrations/0001_initial.sql and never needs this file. New schema changes go in a new
+// migrations/000N_*.sql file, not here.
+//
+// Adds columns introduced after a database was first created. 0001_initial.sql only creates tables
 // that do not exist yet, so a database file made earlier needs these ALTER TABLEs.
 // Used by both the Node backend (db/index.js) and browser mode (src/localApi/db.js), so it may
 // only use db.exec / db.prepare(...).all().

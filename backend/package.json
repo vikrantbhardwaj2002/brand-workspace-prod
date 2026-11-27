@@ -2,14 +2,24 @@
   "name": "brand-workspace-backend",
   "private": true,
   "version": "1.0.0",
-  "description": "Dummy backend for Brand Workspace: Node http + SQLite (node:sqlite), no npm dependencies.",
+  "description": "Brand Workspace API: one fetch handler (src/app.js) run on Cloudflare Workers + D1 in production, and on Node + node:sqlite locally.",
   "type": "module",
   "engines": {
     "node": ">=22.13"
   },
   "scripts": {
     "start": "node src/server.js",
+    "dev": "node src/server.js --dev",
     "reset-db": "node -e \"require('node:fs').rmSync('data', { recursive: true, force: true }); console.log('Database deleted; it is re-created with sample data on next start.')\"",
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "cf:dev": "wrangler d1 migrations apply brand-workspace --local && wrangler dev",
+    "cf:migrate": "wrangler d1 migrations apply brand-workspace --remote",
+    "cf:deploy": "wrangler deploy",
+    "cf:export-data": "node scripts/export-data.js",
+    "cf:backup": "wrangler d1 export brand-workspace --remote --output=backup.sql",
+    "cf:set-password": "node scripts/set-password.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
   }
 }

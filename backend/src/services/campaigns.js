@@ -2,14 +2,14 @@
 // and adding workflow activities (approval / editor / perf team).
 //
 // Workflow rules (stages, who may move a campaign where, "approved only once") come from
-// src/utils/workflows.js — the SAME file the frontend uses, so the UI and the server
+// frontend/src/utils/workflows.js — the SAME file the frontend uses, so the UI and the server
 // can never disagree. A real backend must implement those rules too.
 import {
   WORKFLOWS, canTransition, currentStage, addActivity, sendToRoles, isSendBack, isWorkflowOpen, workflowsOpenedBy,
   campaignFieldsFor,
-} from "../../../src/utils/workflows.js";
+} from "../../../frontend/src/utils/workflows.js";
 import { badRequest, conflict, forbidden, notFound } from "../http.js";
-import { transaction, nowIso } from "../db/index.js";
+import { nowIso } from "../db/database.js";
 import { agencyIdByName, serviceIdByNames, userIdByName } from "./lookups.js";
 
 export const CAMPAIGN_DURATION_DAYS = 30; // end_date = live_date + 30 days
@@ -50,18 +50,18 @@ const SELECT_CAMPAIGNS = `
   LEFT JOIN (SELECT coupon_code, SUM(coupon_applied) AS applied, SUM(num_of_orders) AS orders
              FROM coupon_sales GROUP BY coupon_code) cs ON cs.coupon_code = c.coupon_code`;
 
-function loadHistories(db, campaignId) {
+async function loadHistories(db, campaignId) {
   const where = campaignId === undefined ? "" : "WHERE h.campaign_id = ?";
   const args = campaignId === undefined ? [] : [campaignId];
   const byCampaign = {};
   for (const [key, { table, extras, sentTo }] of Object.entries(HISTORY)) {
     const extraCols = extras.map((col) => `, h.${col}`).join("");
-    const rows = db.prepare(`
+    const rows = await db.all(`
       SELECT h.campaign_id, h.status, h.remarks, h.created_at, u.name AS user_name${extraCols}
              ${sentTo ? ", st.name AS sent_to_name" : ""}
       FROM ${table} h LEFT JOIN users u ON u.id = h.created_by
       ${sentTo ? "LEFT JOIN users st ON st.id = h.sent_to" : ""}
-      ${where} ORDER BY h.created_at, h.id`).all(...args);
+      ${where} ORDER BY h.created_at, h.id`, ...args);
     for (const row of rows) {
       const entry = { user: row.user_name ?? "", comment: row.remarks, status: row.status, created_at: row.created_at };
       extras.forEach((col) => { entry[col] = row[col] ?? ""; });
@@ -145,15 +145,15 @@ function toApi(row, histories = {}) {
   };
 }
 
-export function listCampaigns(db) {
-  const histories = loadHistories(db);
-  return db.prepare(`${SELECT_CAMPAIGNS} ORDER BY c.id`).all().map((row) => toApi(row, histories[row.id]));
+export async function listCampaigns(db) {
+  const histories = await loadHistories(db);
+  return (await db.all(`${SELECT_CAMPAIGNS} ORDER BY c.id`)).map((row) => toApi(row, histories[row.id]));
 }
 
-export function getCampaign(db, id) {
-  const row = db.prepare(`${SELECT_CAMPAIGNS} WHERE c.id = ?`).get(id);
+export async function getCampaign(db, id) {
+  const row = await db.get(`${SELECT_CAMPAIGNS} WHERE c.id = ?`, id);
   if (!row) throw notFound("Campaign not found.");
-  return toApi(row, loadHistories(db, row.id)[row.id]);
+  return toApi(row, (await loadHistories(db, row.id))[row.id]);
 }
 
 /* ── Writing: shared field rules ──────────────────────────────────────────── */
@@ -168,6 +168,11 @@ const INT_FIELDS = ["follower_count", "ad_rights_days", "views", "likes", "comme
 const MONEY_FIELDS = ["influencer_fee", "agency_fee", "other_cost"];
 const PCT_FIELDS = ["male_audience_pct", "female_audience_pct"];
 const MAX_LENGTH = { city: 25 };
+
+// SQL pieces for a { column: value } object: "a, b", "?, ?" and "a = ?, b = ?".
+const columnList = (obj) => Object.keys(obj).join(", ");
+const placeholders = (obj) => Object.keys(obj).map(() => "?").join(", ");
+const assignments = (obj) => Object.keys(obj).map((k) => `${k} = ?`).join(", ");
 
 const label = (key) => key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).replace("Pct", "%");
 const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
@@ -198,7 +203,7 @@ function toDate(key, value) {
 
 // Turns the UI's campaign object into table columns. Only keys present in `input` are returned,
 // so the same function serves create (all fields) and edit (partial update).
-function columnsFromInput(db, input) {
+async function columnsFromInput(db, input) {
   const cols = {};
   for (const key of TEXT_FIELDS) {
     if (!has(input, key)) continue;
@@ -219,15 +224,15 @@ function columnsFromInput(db, input) {
     cols.comment_added = v === "Yes" ? 1 : v === "No" ? 0 : null;
   }
   if (has(input, "coupon_code")) cols.coupon_code = String(input.coupon_code ?? "").trim() || null;
-  if (has(input, "category") || has(input, "services")) cols.service_id = serviceIdByNames(db, input.category, input.services);
-  if (has(input, "agency_source")) cols.agency_id = agencyIdByName(db, input.agency_source);
-  if (has(input, "editor_assigned_to")) cols.editor_assigned_to = userIdByName(db, input.editor_assigned_to, "Editor Assigned To");
+  if (has(input, "category") || has(input, "services")) cols.service_id = await serviceIdByNames(db, input.category, input.services);
+  if (has(input, "agency_source")) cols.agency_id = await agencyIdByName(db, input.agency_source);
+  if (has(input, "editor_assigned_to")) cols.editor_assigned_to = await userIdByName(db, input.editor_assigned_to, "Editor Assigned To");
   return cols;
 }
 
-function assertCouponFree(db, couponCode, campaignId = null) {
+async function assertCouponFree(db, couponCode, campaignId = null) {
   if (!couponCode) return;
-  const taken = db.prepare("SELECT id FROM influencer_campaigns WHERE coupon_code = ? AND id IS NOT ?").get(couponCode, campaignId);
+  const taken = await db.get("SELECT id FROM influencer_campaigns WHERE coupon_code = ? AND id IS NOT ?", couponCode, campaignId);
   if (taken) throw conflict(`Coupon code "${couponCode}" is already used by campaign ${taken.id}.`);
 }
 
@@ -239,31 +244,31 @@ function assertCouponFree(db, couponCode, campaignId = null) {
 //     approval_status / editor_status are set to match. Perf team gets NOTHING yet:
 //     perf_team_status stays NULL with no history until editor status is Closed (see below).
 //   • end_date = live_date + 30 days; audit fields = now / signed-in user
-export function createCampaign(db, input, me) {
+//   • the campaign and its first history rows are written in one batch (all or nothing)
+export async function createCampaign(db, input, me) {
   if (!String(input.influencer_name ?? "").trim()) throw badRequest("Influencer Name is required.");
-  const cols = columnsFromInput(db, input);
-  assertCouponFree(db, cols.coupon_code);
+  const cols = await columnsFromInput(db, input);
+  await assertCouponFree(db, cols.coupon_code);
   const now = nowIso();
 
-  const id = transaction(db, () => {
-    const record = {
-      ...cols,
-      poc_user_id: me.id,
-      created_at: now, created_by: me.id, modified_at: now, modified_by: me.id,
-    };
-    for (const wf of Object.values(WORKFLOWS)) record[wf.statusKey] = wf.default;
-    const keys = Object.keys(record);
-    const newId = Number(db.prepare(`INSERT INTO influencer_campaigns (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`)
-      .run(...keys.map((k) => record[k])).lastInsertRowid);
-
-    for (const [key, { table }] of Object.entries(HISTORY)) {
-      if (!WORKFLOWS[key].default) continue; // perf: starts later, when editing is Closed
-      db.prepare(`INSERT INTO ${table} (campaign_id, status, remarks, created_at, created_by, modified_at, modified_by)
-        VALUES (?, ?, '', ?, ?, ?, ?)`).run(newId, WORKFLOWS[key].default, now, me.id, now, me.id);
-    }
-    return newId;
-  });
-  return getCampaign(db, id);
+  const record = {
+    ...cols,
+    poc_user_id: me.id,
+    created_at: now, created_by: me.id, modified_at: now, modified_by: me.id,
+  };
+  for (const wf of Object.values(WORKFLOWS)) record[wf.statusKey] = wf.default;
+  const statements = [
+    [`INSERT INTO influencer_campaigns (${columnList(record)}) VALUES (${placeholders(record)})`, ...Object.values(record)],
+  ];
+  // The history rows need the new campaign's id. Nothing else can write in the middle of a batch,
+  // so the highest campaign id is the one just inserted.
+  for (const [key, { table }] of Object.entries(HISTORY)) {
+    if (!WORKFLOWS[key].default) continue; // perf: starts later, when editing is Closed
+    statements.push([`INSERT INTO ${table} (campaign_id, status, remarks, created_at, created_by, modified_at, modified_by)
+      VALUES ((SELECT MAX(id) FROM influencer_campaigns), ?, '', ?, ?, ?, ?)`, WORKFLOWS[key].default, now, me.id, now, me.id]);
+  }
+  const [inserted] = await db.batch(statements);
+  return getCampaign(db, inserted.lastRowId);
 }
 
 /* ── Edit ────────────────────────────────────────────────────────────────── */
@@ -271,14 +276,12 @@ export function createCampaign(db, input, me) {
 // PATCH /campaigns/:id — partial update of the editable fields only.
 // Workflow statuses can NOT be changed here; they change only through activities (below),
 // which also write the history row.
-export function updateCampaign(db, id, input, me) {
-  getCampaign(db, id); // 404 if missing
-  const cols = columnsFromInput(db, input);
-  if (has(cols, "coupon_code")) assertCouponFree(db, cols.coupon_code, id);
+export async function updateCampaign(db, id, input, me) {
+  await getCampaign(db, id); // 404 if missing
+  const cols = await columnsFromInput(db, input);
+  if (has(cols, "coupon_code")) await assertCouponFree(db, cols.coupon_code, id);
   const record = { ...cols, modified_at: nowIso(), modified_by: me.id };
-  const keys = Object.keys(record);
-  db.prepare(`UPDATE influencer_campaigns SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`)
-    .run(...keys.map((k) => record[k]), id);
+  await db.run(`UPDATE influencer_campaigns SET ${assignments(record)} WHERE id = ?`, ...Object.values(record), id);
   return getCampaign(db, id);
 }
 
@@ -291,18 +294,20 @@ export function updateCampaign(db, id, input, me) {
 //   3. stages with `fields: ["sent_to"]` in workflows.js ("Sent for approval"): sent_to (a user id) is required
 //      and that user must be active and have one of the stage's roles                   → else 400
 //      other stage `fields` (approval "Live": live_date + video_link) are required
-//      and valid; they are saved on the campaign (end_date too) in the same transaction  → else 400
-//   4. in ONE transaction: insert the history row (who = signed-in user, sent_to) and set the
-//      campaign's status column (+ its *_sent_to column, + editor_output_url / per_live_date /
+//      and valid; they are saved on the campaign (end_date too) in the same batch        → else 400
+//   4. in ONE batch (all or nothing): insert the history row (who = signed-in user, sent_to) and set
+//      the campaign's status column (+ its *_sent_to column, + editor_output_url / per_live_date /
 //      ads_name for those workflows)
-//   5. same transaction: a workflow this step opens starts at its first status, with a history row
+//   5. same batch: a workflow this step opens starts at its first status, with a history row
 //      by the same user (editor → Closed starts perf at "Pending"). Editor → Dropped starts nothing,
 //      so perf stays NULL and blocked for good.
-export function addCampaignActivity(db, id, input, me, { allowedWorkflows = Object.keys(WORKFLOWS) } = {}) {
+//   6. the batch writes only while the status is still the one checked in step 1. If someone else
+//      moved the campaign in the meantime, nothing is written                                → 409
+export async function addCampaignActivity(db, id, input, me, { allowedWorkflows = Object.keys(WORKFLOWS) } = {}) {
   const key = String(input.workflow ?? "");
   if (!allowedWorkflows.includes(key)) throw badRequest(`Workflow must be one of: ${allowedWorkflows.join(", ")}.`);
   const wf = WORKFLOWS[key];
-  const campaign = getCampaign(db, id);
+  const campaign = await getCampaign(db, id);
   const to = String(input.status ?? "").trim();
   const comment = String(input.comment ?? "").trim();
 
@@ -319,7 +324,7 @@ export function addCampaignActivity(db, id, input, me, { allowedWorkflows = Obje
   }
   // Stage fields are saved on the campaign with the step; same rules as Edit Campaign
   // (live_date must be YYYY-MM-DD and sets end_date = live_date + 30 days).
-  const stageCols = requiredFields.length ? columnsFromInput(db, requiredValues) : {};
+  const stageCols = requiredFields.length ? await columnsFromInput(db, requiredValues) : {};
 
   const extras = {};
   for (const col of HISTORY[key].extras) {
@@ -327,45 +332,51 @@ export function addCampaignActivity(db, id, input, me, { allowedWorkflows = Obje
     extras[col] = col === "per_live_date" ? toDate(col, input[col]) : String(input[col] ?? "").trim();
   }
 
-  const sentTo = sendToUserId(db, key, to, input.sent_to); // null unless this stage needs "Send to"
+  const sentTo = await sendToUserId(db, key, to, input.sent_to); // null unless this stage needs "Send to"
 
   const now = nowIso();
-  transaction(db, () => {
-    const sentToCols = sentTo ? { sent_to: sentTo } : {};
-    const historyCols = ["campaign_id", "status", "remarks", ...Object.keys(sentToCols), ...Object.keys(extras), "created_at", "created_by", "modified_at", "modified_by"];
-    db.prepare(`INSERT INTO ${HISTORY[key].table} (${historyCols.join(", ")}) VALUES (${historyCols.map(() => "?").join(", ")})`)
-      .run(id, to, comment, ...Object.values(sentToCols), ...Object.values(extras), now, me.id, now, me.id);
-    const campaignCols = { [wf.statusKey]: to, ...(sentTo ? { [wf.sentToKey]: sentTo } : {}), ...extras, ...stageCols, modified_at: now, modified_by: me.id };
-    db.prepare(`UPDATE influencer_campaigns SET ${Object.keys(campaignCols).map((k) => `${k} = ?`).join(", ")} WHERE id = ?`)
-      .run(...Object.values(campaignCols), id);
-
-    for (const opened of workflowsOpenedBy(key, to)) startWorkflow(db, id, opened, me, now);
-  });
+  const from = campaign[wf.statusKey] ?? null; // the status the checks above were made against
+  const history = {
+    campaign_id: id, status: to, remarks: comment, ...(sentTo ? { sent_to: sentTo } : {}), ...extras,
+    created_at: now, created_by: me.id, modified_at: now, modified_by: me.id,
+  };
+  const campaignCols = { [wf.statusKey]: to, ...(sentTo ? { [wf.sentToKey]: sentTo } : {}), ...extras, ...stageCols, modified_at: now, modified_by: me.id };
+  const results = await db.batch([
+    // INSERT … SELECT … WHERE: the history row is written only while the status is still `from`
+    [`INSERT INTO ${HISTORY[key].table} (${columnList(history)}) SELECT ${placeholders(history)}
+      WHERE (SELECT ${wf.statusKey} FROM influencer_campaigns WHERE id = ?) IS ?`, ...Object.values(history), id, from],
+    [`UPDATE influencer_campaigns SET ${assignments(campaignCols)} WHERE id = ? AND ${wf.statusKey} IS ?`,
+      ...Object.values(campaignCols), id, from],
+    ...workflowsOpenedBy(key, to).flatMap((opened) => startWorkflowStatements(id, opened, { statusKey: wf.statusKey, status: to }, me, now)),
+  ]);
+  if (results[1].changes === 0) throw conflict("Someone else has just changed this campaign. Reload the page and try again.");
   return getCampaign(db, id);
 }
 
 // First status + first history row of a workflow that has just opened (perf → "Pending").
-// Skipped if it already has a status, so it can never start twice.
-function startWorkflow(db, id, key, me, now) {
+// Both statements write only while that workflow has no status yet and the step that opens it
+// (`openedBy`, e.g. editor_status = "Closed") is in place, so it can never start twice.
+function startWorkflowStatements(id, key, openedBy, me, now) {
   const wf = WORKFLOWS[key];
-  const row = db.prepare(`SELECT ${wf.statusKey} AS status FROM influencer_campaigns WHERE id = ?`).get(id);
-  if (row?.status) return;
-  db.prepare(`INSERT INTO ${HISTORY[key].table} (campaign_id, status, remarks, created_at, created_by, modified_at, modified_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`)
-    .run(id, wf.firstStatus, wf.opensWhen.startComment, now, me.id, now, me.id);
-  db.prepare(`UPDATE influencer_campaigns SET ${wf.statusKey} = ? WHERE id = ?`).run(wf.firstStatus, id);
+  const ready = `COALESCE(${wf.statusKey}, '') = '' AND ${openedBy.statusKey} = ?`;
+  return [
+    [`INSERT INTO ${HISTORY[key].table} (campaign_id, status, remarks, created_at, created_by, modified_at, modified_by)
+      SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM influencer_campaigns WHERE id = ? AND ${ready})`,
+      id, wf.firstStatus, wf.opensWhen.startComment, now, me.id, now, me.id, id, openedBy.status],
+    [`UPDATE influencer_campaigns SET ${wf.statusKey} = ? WHERE id = ? AND ${ready}`, wf.firstStatus, id, openedBy.status],
+  ];
 }
 
 // "Send to" person for stages with `fields: ["sent_to"]` in workflows.js; null for every other stage.
-function sendToUserId(db, key, to, value) {
+async function sendToUserId(db, key, to, value) {
   const roles = sendToRoles(key, to);
   if (!roles) return null;
   const userId = Number(value);
   const user = Number.isInteger(userId)
-    ? db.prepare("SELECT id, name, is_active FROM users WHERE id = ?").get(userId)
+    ? await db.get("SELECT id, name, is_active FROM users WHERE id = ?", userId)
     : null;
   if (!user || !user.is_active) throw badRequest("Choose an active person to send it to.");
-  const userRoles = db.prepare("SELECT role FROM user_roles WHERE user_id = ?").all(user.id).map((r) => r.role);
+  const userRoles = (await db.all("SELECT role FROM user_roles WHERE user_id = ?", user.id)).map((r) => r.role);
   if (!userRoles.some((r) => roles.includes(r))) {
     throw badRequest(`${user.name} cannot review this. Choose someone with the role: ${roles.join(", ")}.`);
   }

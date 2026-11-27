@@ -44,29 +44,43 @@ before(async () => {
 });
 after(() => new Promise((resolve) => server.close(resolve)));
 
-test("passwords are stored in plain text", () => {
-  const rows = server.db.prepare("SELECT email, password_hash FROM users WHERE email IN ('admin@yesmadam.com', 'lead@yesmadam.com')").all();
-  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.email, r.password_hash])), { "admin@yesmadam.com": "admin123", "lead@yesmadam.com": "demo123" });
+test("passwords are stored base64-encoded", () => {
+  const rows = server.db.raw.prepare("SELECT email, password_hash FROM users WHERE email IN ('admin@yesmadam.com', 'lead@yesmadam.com')").all();
+  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.email, r.password_hash])), { "admin@yesmadam.com": "b64$YWRtaW4xMjM=", "lead@yesmadam.com": "b64$ZGVtbzEyMw==" });
 });
 
-test("an old hashed password still signs in and is switched to plain text", async () => {
-  const { verifyPassword } = await import("../src/auth.js");
-  const crypto = await import("node:crypto");
-  const salt = "00112233445566778899aabbccddeeff";
-  const hashed = ["scrypt", salt, crypto.scryptSync("demo123", salt, 32).toString("hex")].join("$");
-  assert.ok(verifyPassword("demo123", hashed));
-  server.db.prepare("UPDATE users SET password_hash = ? WHERE email = 'perf@yesmadam.com'").run(hashed);
-  assert.equal((await call("POST", "/auth/login", { body: { email: "perf@yesmadam.com", password: "demo123" } })).status, 200);
-  assert.equal(server.db.prepare("SELECT password_hash FROM users WHERE email = 'perf@yesmadam.com'").get().password_hash, "demo123");
+test("an old plain-text password still signs in and is switched to base64", async () => {
+  server.db.raw.prepare("UPDATE users SET password_hash = 'demo123' WHERE email = 'editorlead@yesmadam.com'").run();
+  assert.equal((await call("POST", "/auth/login", { body: { email: "editorlead@yesmadam.com", password: "demo123" } })).status, 200);
+  assert.equal(server.db.raw.prepare("SELECT password_hash FROM users WHERE email = 'editorlead@yesmadam.com'").get().password_hash, "b64$ZGVtbzEyMw==");
 });
 
-test("auth: wrong password → 401, no token → 401, /auth/me returns the user", async () => {
+test("an empty stored password never signs in", async () => {
+  const { verifyPassword } = await import("../src/passwords.js");
+  assert.equal(verifyPassword("", ""), false);
+  assert.equal(verifyPassword("", "b64$"), false);
+  assert.equal(verifyPassword("", null), false);
+});
+
+test("sign-in pauses after 10 wrong passwords for one email; a correct sign-in clears the count", async () => {
+  const attempt = (email, password) => call("POST", "/auth/login", { body: { email, password } });
+  for (let i = 0; i < 10; i++) assert.equal((await attempt("nobody@yesmadam.com", "wrong")).status, 401);
+  const paused = await attempt("Nobody@yesmadam.com", "wrong"); // email case does not matter
+  assert.equal(paused.status, 429);
+  assert.equal(paused.body.error.code, "TOO_MANY_ATTEMPTS");
+
+  assert.equal((await attempt("lead@yesmadam.com", "wrong")).status, 401); // other emails are not affected
+  assert.equal((await attempt("lead@yesmadam.com", "demo123")).status, 200);
+  assert.equal(server.db.raw.prepare("SELECT COUNT(*) AS n FROM login_attempts WHERE email = 'lead@yesmadam.com'").get().n, 0);
+});
+
+test("auth: wrong password → 401, no token → 401, login returns the user", async () => {
   assert.equal((await call("POST", "/auth/login", { body: { email: "admin@yesmadam.com", password: "nope" } })).status, 401);
   assert.equal((await call("GET", "/campaigns")).status, 401);
   assert.equal((await call("GET", "/campaigns", { token: "a.b.c" })).status, 401);
-  const me = await as("admin").get("/auth/me");
-  assert.equal(me.body.name, "Workspace Admin");
-  assert.deepEqual(me.body.roles, ["admin", "influencer", "influencer_lead"]);
+  const { body } = await call("POST", "/auth/login", { body: { email: "admin@yesmadam.com", password: "admin123" } });
+  assert.equal(body.user.name, "Workspace Admin");
+  assert.deepEqual(body.user.roles, ["admin", "influencer", "influencer_lead"]);
 });
 
 test("GET /campaigns returns the UI shape with computed fields", async () => {
@@ -403,7 +417,7 @@ test("Meta Ads: rows carry campaign_id and campaign details", async () => {
 });
 
 test("Pipeline Summary: one slim row per campaign; counts match /campaigns; since + sent back from histories", async () => {
-  const { STATUS_GROUPS, statusGroup } = await import("../../src/utils/workflows.js");
+  const { STATUS_GROUPS, statusGroup } = await import("../../frontend/src/utils/workflows.js");
   const api = as("admin");
   const full = (await api.get("/campaigns")).body;
   const rows = (await api.get("/pipeline-summary")).body;

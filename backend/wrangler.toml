@@ -1,0 +1,15 @@
+# Cloudflare Workers + D1 settings for the backend. Commands: see "Deploying to Cloudflare" in README.md.
+name = "brand-workspace-api"
+main = "src/worker.js"
+compatibility_date = "2026-06-01"
+
+# Settings that are not secret. JWT_SECRET is set with `npx wrangler secret put JWT_SECRET`, never here.
+[vars]
+CORS_ORIGINS = "https://vikrantbhardwaj2002.github.io"
+TOKEN_TTL_SECONDS = "86400"
+
+[[d1_databases]]
+binding = "DB"                       # the Worker reads it as env.DB
+database_name = "brand-workspace"
+database_id = "a8bb187f-f505-4c27-aa2b-012b13d5d73d"
+migrations_dir = "migrations"

@@ -5,10 +5,20 @@ A small but real backend for the Brand Workspace frontend: **Node's built-in HTT
 business logic before the production backend is built.
 
 - Tables follow **`Brand_Workspace_Backend_ERD.excalidraw`** (draft v9) column for column.
-- Endpoints, paths and JSON shapes are exactly what the frontend calls (`src/utils/api.js`).
+- Endpoints, paths and JSON shapes are exactly what the frontend calls (`frontend/src/utils/api.js`).
 - Any backend that keeps the same paths and JSON can replace this one with **no frontend change**.
 
 Requires **Node 22.13+** (uses `node:sqlite`).
+
+### How the code is split (ready for Cloudflare Workers + D1)
+
+- `src/app.js` — the whole API as one function, `handleRequest(request, { db, config })`: a Fetch API
+  `Request` in, a `Response` out. Node (`server.js`), browser mode (`frontend/src/localApi/`) and, later,
+  Cloudflare Workers all call this same function.
+- `src/db/database.js` — the async database API every service uses: `db.all`, `db.get`, `db.run`
+  and `db.batch` (all or nothing). It maps 1:1 to Cloudflare D1, which has no `BEGIN`/`COMMIT`.
+- Only `src/server.js` and `src/db/index.js` use Node-only modules (`node:http`, `node:sqlite`, `node:fs`).
+  Everything else uses Web APIs only (`crypto.subtle`, `btoa`, `TextEncoder`, `Request`/`Response`).
 
 ## Run it
 
@@ -27,17 +37,28 @@ For a deployed build set `VITE_API_BASE_URL=https://<your-api>/api/v1`; GitHub P
 
 | Command | What it does |
 |---|---|
-| `npm run backend` | Start the API (port `PORT`, default 4000) |
+| `npm run backend` | Start the API for local use (port `PORT`, default 4000; `--dev`, so no `JWT_SECRET` needed) |
 | `npm run backend:test` | End-to-end tests of every endpoint and rule (in-memory database) |
 | `npm run backend:reset-db` | Delete the database; it is re-created with sample data on next start |
 
 Settings (environment variables): `PORT`, `DB_PATH` (`:memory:` for a throw-away DB),
-`JWT_SECRET` (**change it anywhere shared**), `TOKEN_TTL_SECONDS`, `CORS_ORIGINS`.
+`JWT_SECRET`, `TOKEN_TTL_SECONDS`, `CORS_ORIGINS`.
+
+`JWT_SECRET` is **required** (32+ random characters): `npm start` refuses to run without it. Only
+`--dev` (used by `npm run backend`) falls back to a fixed development secret. Make one with:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+```
+
+After 10 wrong passwords for one email, sign-in for that email pauses for 15 minutes
+(`429 TOO_MANY_ATTEMPTS`); a correct sign-in clears the count (table `login_attempts`).
 
 ### Sign-in accounts (sample data)
 
-Passwords are stored in **plain text** in `users.password_hash` (dummy backend only — you can read
-them straight from the database). A production backend must store a real hash in that column.
+Passwords are stored **base64-encoded** in `users.password_hash`, e.g. `admin123` →
+`b64$YWRtaW4xMjM=` (see `src/passwords.js`). Base64 is not encryption: anyone who can read the
+database can decode every password. Older plain-text rows are encoded on start-up.
 
 | Email | Password | Roles |
 |---|---|---|
@@ -56,7 +77,6 @@ the frontend shows `message` in the red toast.
 | Page | Method & path | Body → Response |
 |---|---|---|
 | Login | `POST /auth/login` | `{ email, password }` → `{ token, user }` |
-| | `GET /auth/me` | → `{ id, name, email, roles }` |
 | Home | `GET /campaigns` | → `Campaign[]` |
 | | `PATCH /campaigns/:id` | editable fields → `Campaign` (statuses ignored) |
 | | `POST /campaigns/:id/activities` | `{ workflow, status, comment, …extras }` → `Campaign` |
@@ -72,7 +92,44 @@ the frontend shows `message` in the red toast.
 | | `GET /services/all` · `POST /services` | `{ category_id, service_name, remarks }` |
 | — | `GET /health` | → `{ ok: true }` |
 
-Saved views on Home are frontend-only config (`src/utils/savedViews.js`) — no endpoint.
+Saved views on Home are frontend-only config (`frontend/src/utils/savedViews.js`) — no endpoint.
+
+## Deploying to Cloudflare (Workers + D1)
+
+Production runs `src/worker.js` on Cloudflare Workers with a D1 database (free plan, no card).
+Run every command below inside `backend/`. The first time only:
+
+```bash
+npm install                                    # installs wrangler (Cloudflare's CLI); the API itself has no npm packages
+npx wrangler login                             # opens the browser to sign in to Cloudflare
+npx wrangler d1 create brand-workspace         # prints a database_id: paste it into wrangler.toml
+npm run cf:migrate                             # creates the tables (migrations/*.sql) in D1
+npx wrangler secret put JWT_SECRET             # paste 32+ random characters (command under "Run it")
+npm run cf:deploy                              # prints the API address: https://brand-workspace-api.<you>.workers.dev
+```
+
+Check `CORS_ORIGINS` in `wrangler.toml` is the address the frontend is served from.
+
+**Data.** The tables start empty, so nobody can sign in yet. To copy the local database
+(`backend/data/brand_workspace.db`, sample data unless you changed it) into D1, start
+`npm run backend` once (so the file has every migration), stop it, then:
+
+```bash
+npm run cf:export-data                                              # writes d1-import.sql
+npx wrangler d1 execute brand-workspace --remote --file=d1-import.sql
+```
+
+**Updating later.**
+
+| Change | Command |
+|---|---|
+| Code | `npm run cf:deploy` |
+| Schema | add `migrations/000N_what.sql` (never edit one that has run), then `npm run cf:migrate`, then `npm run cf:deploy` |
+| Backup | `npm run cf:backup` writes `backup.sql`. D1 also keeps 30 days of history (`npx wrangler d1 time-travel`) |
+| Logs | `npx wrangler tail` |
+
+**Try the Worker locally** (local D1 copy in `.wrangler/`): put `JWT_SECRET=<32+ characters>` in
+`backend/.dev.vars` (git-ignored), then `npm run cf:dev`.
 
 ## Business rules (what a production backend must also do)
 
@@ -106,7 +163,7 @@ Saved views on Home are frontend-only config (`src/utils/savedViews.js`) — no 
    `perf_team_history` row (by the same user, "Editing closed – ready for perf team").
    Editor → **Dropped** starts nothing: perf stays `NULL` and blocked for good.
 
-The stages and who may act at each one live in **`src/utils/workflows.js`** — the same file the
+The stages and who may act at each one live in **`frontend/src/utils/workflows.js`** — the same file the
 frontend uses, so the UI and the server can never disagree:
 
 ```
@@ -143,7 +200,7 @@ The UI works with names; the tables store foreign keys. `services/lookups.js` co
 
 ## Open points for the production backend
 
-- **Hash passwords.** This dummy stores them in plain text; production must use bcrypt / scrypt / argon2.
+- **Hash passwords.** They are only base64-encoded (readable by anyone with the database); a real hash (bcrypt / scrypt / argon2) would protect them if the database leaks.
 - **Who may create/edit campaigns, agencies, categories?** Today any signed-in user can; only the
   workflow steps are role-checked. Decide the RBAC rules.
 - **`date` column**: the ERD says `date`, but the UI sends `"Jan-2026"` (Edit dialog) or
@@ -156,10 +213,10 @@ The UI works with names; the tables store foreign keys. `services/lookups.js` co
 
 | Here | Production |
 |---|---|
-| `src/db/schema.sql` | Flyway/Liquibase migration (type mapping is at the top of the file) |
+| `migrations/*.sql` | Flyway/Liquibase migrations (type mapping is at the top of `0001_initial.sql`) |
 | `src/services/*.js` | `@Service` classes — one function per use case, rules commented |
 | `src/routes.js` | `@RestController`s with the same paths |
-| `src/auth.js` | Spring Security + JWT + `BCryptPasswordEncoder` (passwords are plain text here). **Keep the token payload** `{ sub, name, email, roles, exp }` — the frontend reads it |
+| `src/auth.js` | Spring Security + JWT + `BCryptPasswordEncoder` (passwords are only base64-encoded here). **Keep the token payload** `{ sub, name, email, roles, exp }` — the frontend reads it |
 | `src/http.js` error format | `@ControllerAdvice` returning `{ error: { code, message } }` |
 | `test/api.test.js` | The same cases as integration tests |
 
@@ -169,13 +226,22 @@ Then build the frontend with `VITE_API_BASE_URL=https://<your-api>/api/v1 npm ru
 
 ```
 backend/
-  src/server.js            HTTP server, CORS, auth check, error handling
+  wrangler.toml            Cloudflare settings: Worker name, D1 database, CORS_ORIGINS
+  migrations/0001_initial.sql  every table (ERD v10); later changes = new 000N_*.sql files
+  scripts/export-data.js   local SQLite data → d1-import.sql (INSERTs for D1)
+  src/app.js               handleRequest(): CORS, routing, auth check, error handling (every runtime)
+  src/worker.js            Cloudflare Workers entry (production): app.js + D1
+  src/server.js            Node entry: http server + SQLite file (local dev, tests)
   src/routes.js            every endpoint → service function
   src/http.js              tiny router, JSON helpers, error type
-  src/auth.js              plain-text password check, JWT (HS256), requireUser
-  src/config.js            settings
-  src/db/schema.sql        tables (ERD v9)
-  src/db/index.js          open DB, create tables, seed on first run, transactions
+  src/auth.js              JWT (HS256, Web Crypto), requireUser
+  src/passwords.js         base64 password storage
+  src/base64.js            base64 / base64url without Buffer
+  src/config.js            settings (from process.env or the Worker's env)
+  src/db/database.js       async database API (all / get / run / batch) over node:sqlite, sql.js or D1
+  src/db/migrations.js     applies migrations/*.sql locally (same d1_migrations table as wrangler)
+  src/db/migrate.js        legacy fixes for local databases made before migrations/ existed
+  src/db/index.js          Node only: open DB file, apply migrations, seed on first run
   src/db/seed.js           loads sampleData.js + sign-in accounts on first start
   src/db/sampleData.js     the sample campaigns, agencies, Meta Ads rows and service catalog
   src/services/campaigns.js  campaign + workflow business logic

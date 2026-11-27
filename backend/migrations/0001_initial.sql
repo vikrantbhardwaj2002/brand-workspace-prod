@@ -1,4 +1,12 @@
--- Brand Workspace — database schema (SQLite).
+-- Brand Workspace — first migration: every table (SQLite / Cloudflare D1).
+--
+-- The files in backend/migrations/ are the ONLY place the schema is defined. They run in name
+-- order, once each, and are recorded in the d1_migrations table:
+--   • Cloudflare D1:  npm run cf:migrate   (wrangler d1 migrations apply)
+--   • Node and browser mode: automatically on start (backend/src/db/migrations.js)
+-- To change the schema, ADD a new file (0002_add_x.sql, …). Never edit a file that has already
+-- run on the production database.
+--
 -- Mirrors Brand_Workspace_Backend_ERD.excalidraw (draft v10). Every table carries the
 -- audit fields created_at / created_by / modified_at / modified_by (created_by and
 -- modified_by point at USERS.id).
@@ -6,14 +14,14 @@
 -- Moving to PostgreSQL: INTEGER PRIMARY KEY AUTOINCREMENT → BIGSERIAL, REAL → NUMERIC(12,2),
 -- INTEGER booleans → BOOLEAN, TEXT dates/datetimes → DATE / TIMESTAMPTZ. Everything else is the same.
 
-PRAGMA foreign_keys = ON;
+-- Foreign keys: D1 always enforces them; Node and browser mode switch them on when opening.
 
 -- ── People ──────────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS users (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   name          TEXT    NOT NULL,
   email         TEXT    NOT NULL UNIQUE,
-  password_hash TEXT,                              -- dummy backend: the password in PLAIN TEXT; production: a hash. NULL = cannot sign in
+  password_hash TEXT,                              -- the password base64-encoded, "b64$..." (see passwords.js). NULL = cannot sign in
   is_active     INTEGER NOT NULL DEFAULT 1,
   remarks       TEXT    NOT NULL DEFAULT '',
   created_at    TEXT    NOT NULL,
@@ -222,3 +230,12 @@ CREATE TABLE IF NOT EXISTS meta_ads_performance (
   modified_by    INTEGER REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS idx_meta_ads_campaign ON meta_ads_performance(campaign_id);
+
+-- ── Sign-in protection (not in the ERD) ────────────────────────────────────
+-- Wrong-password count per email (lower case). After too many, sign-in for that email pauses
+-- for a while (services/users.js). The row is deleted on a correct sign-in.
+CREATE TABLE IF NOT EXISTS login_attempts (
+  email           TEXT    PRIMARY KEY,
+  failed_count    INTEGER NOT NULL,
+  first_failed_at INTEGER NOT NULL                 -- milliseconds since 1970 (Date.now())
+);
