@@ -13,3 +13,4 @@ binding = "DB"                       # the Worker reads it as env.DB
 database_name = "brand-workspace"
 database_id = "a8bb187f-f505-4c27-aa2b-012b13d5d73d"
 migrations_dir = "migrations"
+
