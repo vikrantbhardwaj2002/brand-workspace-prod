@@ -4,14 +4,32 @@
     {
       "name": "dev",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--", "--port", "63341", "--strictPort"],
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "63341",
+        "--strictPort"
+      ],
       "port": 63341,
       "autoPort": false
     },
     {
       "name": "dev-browser-mode",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev:browser", "--", "--port", "63342", "--strictPort"],
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev:browser",
+        "--",
+        "--port",
+        "63342",
+        "--strictPort"
+      ],
       "port": 63342,
       "autoPort": false
     }

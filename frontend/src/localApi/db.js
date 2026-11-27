@@ -1,29 +1,21 @@
-// Browser stand-in for backend/src/db/index.js (swapped in by vite.config.js in browser mode).
-// Opens SQLite in the browser (sql.js = SQLite compiled to WebAssembly), creates the same tables
-// from backend/src/db/schema.sql, loads the same sample data, and keeps the database in this
+// Browser version of backend/src/db/index.js, used by src/localApi/index.js in browser mode.
+// Opens SQLite in the browser (sql.js = SQLite compiled to WebAssembly), applies the same
+// backend/migrations/*.sql files, loads the same sample data, and keeps the database in this
 // browser's IndexedDB so changes survive a refresh.
 //
-// The backend services call node:sqlite's API: db.exec(sql), db.prepare(sql).get/all/run(...params).
-// wrap() below gives sql.js that same API, so the services run unchanged.
+// Start-up code (schema, migrate, seed) uses node:sqlite's API: db.exec(sql), db.prepare(sql).get/all/run.
+// wrap() below gives sql.js that same API; fromSqlite() then gives it the async API the services use.
 import initSqlJs from "sql.js";
 import wasmUrl from "sql.js/dist/sql-wasm.wasm?url";
-import schemaSql from "../../backend/src/db/schema.sql?raw";
-import { seed } from "../../backend/src/db/seed.js";
-import { migrate } from "../../backend/src/db/migrate.js";
+import { seed } from "../../../backend/src/db/seed.js";
+import { migrate } from "../../../backend/src/db/migrate.js";
+import { fromSqlite, withTransaction } from "../../../backend/src/db/database.js";
+import { applyMigrations } from "../../../backend/src/db/migrations.js";
 
-// ── same helpers the backend services import from db/index.js ──────────────────
-export function transaction(db, fn) {
-  db.exec("BEGIN");
-  try {
-    const result = fn();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
-export const nowIso = () => new Date().toISOString();
+// Every backend/migrations/*.sql file, bundled as text: [{ name: "0001_initial.sql", sql }, ...]
+const MIGRATION_FILES = Object.entries(
+  import.meta.glob("../../../backend/migrations/*.sql", { query: "?raw", import: "default", eager: true }),
+).map(([file, sql]) => ({ name: file.split("/").pop(), sql }));
 
 // ── node:sqlite-style wrapper around a sql.js database ─────────────────────────
 // node:sqlite takes numbers, strings, null and Uint8Array. Booleans become 1/0, undefined → null.
@@ -31,7 +23,7 @@ const bindable = (value) => (value === undefined ? null : typeof value === "bool
 
 function wrap(raw) {
   return {
-    raw,
+    sqlJs: raw, // the sql.js database itself (saveDatabase exports it)
     exec(sql) { raw.exec(sql); },
     prepare(sql) {
       const rows = (params) => {
@@ -87,12 +79,14 @@ export function openDatabase() {
   opening ??= (async () => {
     const SQL = await initSqlJs({ locateFile: () => wasmUrl });
     const saved = await loadBytes();
-    const db = wrap(saved ? new SQL.Database(saved) : new SQL.Database());
-    db.exec(schemaSql); // CREATE TABLE IF NOT EXISTS … + PRAGMA foreign_keys = ON
-    migrate(db); // columns added after this browser's database was created
-    const { count } = db.prepare("SELECT COUNT(*) AS count FROM users").get();
+    const raw = wrap(saved ? new SQL.Database(saved) : new SQL.Database());
+    raw.exec("PRAGMA foreign_keys = ON");
+    applyMigrations(raw, MIGRATION_FILES);
+    migrate(raw); // databases made before backend/migrations/ existed
+    const db = fromSqlite(raw);
+    const { count } = raw.prepare("SELECT COUNT(*) AS count FROM users").get();
     if (count === 0) {
-      transaction(db, () => seed(db));
+      withTransaction(raw, () => seed(raw));
       await saveDatabase(db);
     }
     return db;
@@ -103,7 +97,8 @@ export function openDatabase() {
 // Called after every request that may have changed data.
 // sql.js export() re-opens the database and resets pragmas, so foreign keys are switched back on.
 export async function saveDatabase(db) {
-  const bytes = db.raw.export();
-  db.raw.exec("PRAGMA foreign_keys = ON;");
+  const sqlJs = db.raw.sqlJs;
+  const bytes = sqlJs.export();
+  sqlJs.exec("PRAGMA foreign_keys = ON;");
   await saveBytes(bytes);
 }

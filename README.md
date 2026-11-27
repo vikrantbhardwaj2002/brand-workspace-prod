@@ -1,12 +1,19 @@
 # Brand Workspace — React + Tailwind CSS
 
+**Deploying or changing the live app:** step-by-step guide in [DEPLOYMENT.md](DEPLOYMENT.md).
+
 ## Requirements
 - Node.js 20 or newer
 - npm 10 or newer
 
+## Folders
+- `frontend/` — the React app (Vite). Its own `package.json`; build output in `frontend/dist/`.
+- `backend/` — the API (Node locally, Cloudflare Workers + D1 in production). See `backend/README.md`.
+- `package.json` (root) — shortcuts only, so the commands below work from the repository root.
+
 ## Run locally
 ```bash
-npm install
+npm --prefix frontend install
 npm run dev
 ```
 
@@ -20,7 +27,7 @@ npm run preview
 
 ## Tests
 ```bash
-npm test
+npm run backend:test
 ```
 
 ## Pages
@@ -31,12 +38,12 @@ npm test
 - Any other path renders a blank page inside the application shell.
 
 ## Project structure
-- `src/components/` — Header, collapsible Sidebar, Footer, campaign filters, campaign table, edit and approval dialogs, and view configuration.
-- `src/pages/` — Home, campaign entry, performance editing, agency details and blank fallback pages.
-- `src/utils/api.js` — Every API call the app makes (HTTP to the backend). The API address is in `src/utils/apiConfig.js`.
+- `frontend/src/components/` — Header, collapsible Sidebar, Footer, campaign filters, campaign table, edit and approval dialogs, and view configuration.
+- `frontend/src/pages/` — Home, campaign entry, performance editing, agency details and blank fallback pages.
+- `frontend/src/utils/api.js` — Every API call the app makes (HTTP to the backend). The API address is in `frontend/src/utils/apiConfig.js`.
 - `backend/` — The backend: Node + SQLite, tables per `Brand_Workspace_Backend_ERD.excalidraw`. See `backend/README.md`.
-- `src/localApi/` — Browser mode only: runs the backend's own routes and services inside the page, with SQLite (sql.js) saved in the browser's IndexedDB.
-- `src/index.css` — Tailwind CSS v4 entry point and small global base layer.
+- `frontend/src/localApi/` — Browser mode only: runs the backend's own `handleRequest` (`backend/src/app.js`) inside the page, with SQLite (sql.js) saved in the browser's IndexedDB.
+- `frontend/src/index.css` — Tailwind CSS v4 entry point and small global base layer.
 
 ## Styling
 - React is the application framework and JavaScript/JSX remains the programming language.
@@ -73,16 +80,17 @@ Each browser keeps its own copy of the data (starting from the sample data); nob
 | Command | What it does |
 |---|---|
 | `npm run dev:browser` | Run the app locally in browser mode (no `npm run backend` needed) |
-| `npm run build:browser` | Build in browser mode into `dist/` |
+| `npm run build:browser` | Build in browser mode into `frontend/dist/` |
 | `npm run deploy` | Build in browser mode and publish to GitHub Pages |
 | `npm run deploy:server` | Build for a real hosted backend and publish to GitHub Pages |
 
 ## Deploying with a real backend
 
-Host the backend (set `CORS_ORIGINS=https://<username>.github.io` and a strong `JWT_SECRET` on it), then:
+The backend runs on Cloudflare Workers + D1: see "Deploying to Cloudflare" in `backend/README.md`.
+Then build the frontend against it:
 
 ```bash
-VITE_API_BASE_URL=https://<your-api>/api/v1 npm run deploy:server
+VITE_API_BASE_URL=https://brand-workspace-api.<you>.workers.dev/api/v1 npm run deploy:server
 ```
 
-Browser mode is then unused; `src/localApi/` and the `sql.js` dependency can be deleted.
+Browser mode is then unused; `frontend/src/localApi/` and the `sql.js` dependency can be deleted.

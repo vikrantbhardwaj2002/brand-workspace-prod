@@ -1,0 +1,27 @@
+{
+  "name": "brand-workspace-frontend",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:browser": "vite --mode browser",
+    "build": "vite build",
+    "build:browser": "vite build --mode browser",
+    "preview": "vite preview",
+    "deploy": "vite build --mode browser && cp dist/index.html dist/404.html && gh-pages -d dist",
+    "deploy:server": "vite build && cp dist/index.html dist/404.html && gh-pages -d dist"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "sql.js": "^1.12.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "gh-pages": "^6.3.0",
+    "tailwindcss": "^4.3.5",
+    "vite": "^5.4.14"
+  }
+}

@@ -61,7 +61,7 @@ const id = (value) => encodeURIComponent(value);
 
 /* ── LOGIN (all pages) — POST /auth/login lives in utils/auth.js ─────────────── */
 
-// The signed-in user comes from the JWT (no request needed). GET /auth/me also exists.
+// The signed-in user comes from the JWT (no request needed).
 export async function getCurrentUser() {
   return getStoredUser() ?? { id: "anonymous", name: "Unknown User", roles: [] };
 }

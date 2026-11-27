@@ -1,31 +1,18 @@
 {
   "name": "brand-workspace",
   "private": true,
-  "version": "2.0.0",
-  "type": "module",
+  "description": "Shortcuts so every command can run from the repository root. The apps live in frontend/ and backend/.",
   "scripts": {
-    "dev": "vite",
-    "dev:browser": "vite --mode browser",
-    "backend": "node backend/src/server.js",
-    "backend:test": "node --test backend/test/",
+    "dev": "npm --prefix frontend run dev --",
+    "dev:browser": "npm --prefix frontend run dev:browser --",
+    "build": "npm --prefix frontend run build",
+    "build:browser": "npm --prefix frontend run build:browser",
+    "preview": "npm --prefix frontend run preview",
+    "deploy": "npm --prefix frontend run deploy",
+    "deploy:server": "npm --prefix frontend run deploy:server",
+    "backend": "npm --prefix backend run dev",
+    "backend:test": "npm --prefix backend test",
     "backend:reset-db": "npm --prefix backend run reset-db",
-    "build": "vite build",
-    "build:browser": "vite build --mode browser",
-    "preview": "vite preview",
-    "deploy": "vite build --mode browser && cp dist/index.html dist/404.html && gh-pages -d dist",
-    "deploy:server": "vite build && cp dist/index.html dist/404.html && gh-pages -d dist",
-    "test": "node --test tests/*.test.mjs"
-  },
-  "dependencies": {
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "sql.js": "^1.12.0"
-  },
-  "devDependencies": {
-    "@tailwindcss/vite": "^4.3.5",
-    "@vitejs/plugin-react": "^4.3.4",
-    "gh-pages": "^6.3.0",
-    "tailwindcss": "^4.3.5",
-    "vite": "^5.4.14"
+    "backend:deploy": "npm --prefix backend run cf:deploy"
   }
 }
