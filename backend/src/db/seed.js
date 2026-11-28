@@ -13,6 +13,7 @@ import {
   agencies as seedAgencies,
   metaAdsPerformance as seedMetaAds,
   serviceCatalog as seedServiceCatalog,
+  couponOrders as seedCouponOrders,
 } from "./sampleData.js";
 import { storedPassword } from "../passwords.js";
 
@@ -97,12 +98,12 @@ export function seed(db) {
     return db.prepare("SELECT id FROM agencies WHERE agency_name = ? COLLATE NOCASE").get(name)?.id ?? null;
   };
 
-  // ── Campaigns, their histories and coupon sales ──────────────────────────
+  // ── Campaigns and their histories ──────────────────────────
   const insertCampaign = db.prepare(`INSERT INTO influencer_campaigns (
       id, coupon_code, service_id, agency_id, poc_user_id,
       influencer_name, platform, profile_url, social_handle, follower_count, mobile, gender, language, city, region, niche,
       influencer_tier, male_audience_pct, female_audience_pct,
-      date, live_date, end_date, per_live_date, content_type, cohort, video_link, ad_code, ads_name, ad_rights_days,
+      date, live_date, coupon_end_date, per_live_date, content_type, cohort, video_link, ad_code, ads_name, ad_rights_days,
       comment_added, influencer_fee, agency_fee, other_cost,
       editor_assigned_to, editor_assigned_date, editor_assigned_to_remarks, editor_output_url,
       views, likes, comments, shares, reposts, saves,
@@ -118,8 +119,6 @@ export function seed(db) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   };
   const setSentTo = db.prepare("UPDATE influencer_campaigns SET approval_sent_to = ?, editor_approval_sent_to = ? WHERE id = ?");
-  const insertCouponSale = db.prepare(`INSERT INTO coupon_sales (coupon_code, job_created_at, sale, num_of_orders, coupon_applied, remarks, created_at, created_by, modified_at, modified_by)
-    VALUES (?, ?, 0, ?, ?, 'Seeded total from the sample sheet', ?, ?, ?, ?)`);
 
   for (const c of seedCampaigns) {
     insertCampaign.run(
@@ -127,7 +126,8 @@ export function seed(db) {
       c.influencer_name, c.platform ?? "", c.profile_url ?? "", c.social_handle ?? "", orNull(c.follower_count), c.mobile ?? "",
       c.gender ?? "", c.language ?? "", c.city ?? "", c.region ?? "", c.niche ?? "",
       c.influencer_tier ?? "", orNull(c.male_audience_pct), orNull(c.female_audience_pct),
-      c.date ?? "", orNull(c.live_date), addDays(c.live_date, 30), orNull(c.per_live_date), c.content_type ?? "", c.cohort ?? "",
+      // Coupon End Date: the record's own (null = open), else 30 days after going live.
+      c.date ?? "", orNull(c.live_date), "coupon_end_date" in c ? c.coupon_end_date ?? null : addDays(c.live_date, 30), orNull(c.per_live_date), c.content_type ?? "", c.cohort ?? "",
       c.video_link ?? "", c.ad_code ?? "", c.ads_name ?? "", orNull(c.ad_rights_days),
       yesNo(c.comment_added), orNull(c.influencer_fee), orNull(c.agency_fee), orNull(c.other_cost),
       c.editor_assigned_to ? uid(c.editor_assigned_to) : null, orNull(c.editor_assigned_date), c.editor_assigned_to_remarks ?? "", c.editor_output_url ?? "",
@@ -150,15 +150,22 @@ export function seed(db) {
     if (approvalTo || editorTo) {
       setSentTo.run(approvalTo ? uid(approvalTo) : null, editorTo ? uid(editorTo) : null, c.id);
     }
-    if (c.coupon_code && (c.coupons_applied != null || c.coupons_redeemed != null)) {
-      insertCouponSale.run(c.coupon_code, orNull(c.live_date), Number(c.coupons_redeemed) || 0, Number(c.coupons_applied) || 0, ...audit(systemId));
-    }
+  }
+
+  // ── Orders placed with influencer coupon codes: one row per order ──
+  const insertOrder = db.prepare(`INSERT INTO orders (coupon_code, order_id, customer_name, user_id, mobile, order_date, booking_date, order_status,
+      city, category, payment_source, action_type, reason, feedback, additional_comment, created_at, created_by, modified_at, modified_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  for (const o of seedCouponOrders) {
+    insertOrder.run(o.coupon_code, o.order_id, o.customer_name, o.user_id, o.mobile ?? "", o.order_date, o.booking_date, o.order_status,
+      o.city ?? "", o.category ?? "", o.payment_source ?? "", o.action_type ?? "", o.reason ?? "", o.feedback ?? "", o.additional_comment ?? "", ...audit(systemId));
   }
 
   // ── Meta Ads (influencer name, live date and video link come from the campaign) ──
-  const insertMeta = db.prepare(`INSERT INTO meta_ads_performance (campaign_id, platform, perf_live_date, spends, ctr, cpv, cpi, cpr, cpla,
-      hook_pct, hold_pct, vtr25, vtr50, vtr100, created_at, created_by, modified_at, modified_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-  seedMetaAds.forEach((r) => insertMeta.run(r.campaign_id, r.platform ?? "", orNull(r.perf_live_date), r.spends, r.ctr, r.cpv, r.cpi, r.cpr, r.cpla,
+  const insertMeta = db.prepare(`INSERT INTO meta_ads_performance (campaign_id, platform, perf_live_date, report_date, funnel, location, ad_format,
+      spends, ctr, cpv, cpi, cpr, cpla, hook_pct, hold_pct, vtr25, vtr50, vtr100, created_at, created_by, modified_at, modified_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  seedMetaAds.forEach((r) => insertMeta.run(r.campaign_id, r.platform ?? "", orNull(r.perf_live_date),
+    orNull(r.report_date), r.funnel ?? "", r.location ?? "", r.ad_format ?? "", r.spends, r.ctr, r.cpv, r.cpi, r.cpr, r.cpla,
     r.hook_pct, r.hold_pct, r.vtr25, r.vtr50, r.vtr100, ...audit(systemId)));
 }

@@ -1,6 +1,6 @@
 # Brand Workspace — React + Tailwind CSS
 
-**Deploying or changing the live app:** step-by-step guide in [DEPLOYMENT.md](DEPLOYMENT.md).
+**Deploying or changing the live app:** step-by-step guide in [backend/DEPLOYMENT.md](backend/DEPLOYMENT.md).
 
 ## Requirements
 - Node.js 20 or newer
@@ -73,7 +73,7 @@ Sign in with `admin@yesmadam.com` / `admin123` (more sample accounts in `backend
 
 ## Browser mode (prototype, no server)
 
-The backend code can also run inside the page, so the app works on GitHub Pages with no server.
+The backend code can also run inside the page, so the app works with no server (local demos only).
 Each browser keeps its own copy of the data (starting from the sample data); nobody else sees it.
 "Reset demo data" on the sign-in page goes back to the sample data.
 
@@ -81,16 +81,14 @@ Each browser keeps its own copy of the data (starting from the sample data); nob
 |---|---|
 | `npm run dev:browser` | Run the app locally in browser mode (no `npm run backend` needed) |
 | `npm run build:browser` | Build in browser mode into `frontend/dist/` |
-| `npm run deploy` | Build in browser mode and publish to GitHub Pages |
-| `npm run deploy:server` | Build for a real hosted backend and publish to GitHub Pages |
+## Deploying
 
-## Deploying with a real backend
+The frontend runs on Cloudflare Pages (`https://ym-brand.pages.dev`) and the
+backend on Cloudflare Workers + D1. Step by step: [backend/DEPLOYMENT.md](backend/DEPLOYMENT.md).
 
-The backend runs on Cloudflare Workers + D1: see "Deploying to Cloudflare" in `backend/README.md`.
-Then build the frontend against it:
-
-```bash
-VITE_API_BASE_URL=https://brand-workspace-api.<you>.workers.dev/api/v1 npm run deploy:server
-```
+| Command | What it does |
+|---|---|
+| `npm run deploy` | Build the frontend (API address from `frontend/.env.production`) and publish it to Cloudflare Pages |
+| `npm run backend:deploy` | Publish the backend to Cloudflare Workers |
 
 Browser mode is then unused; `frontend/src/localApi/` and the `sql.js` dependency can be deleted.

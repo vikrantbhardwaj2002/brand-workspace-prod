@@ -9,8 +9,11 @@ import {
 import {
   listAgencies, createAgency, updateAgency,
   listActiveServiceCatalog, listCategories, listAllServices, createCategory, createService,
-  listMetaAds,
 } from "./services/masters.js";
+import {
+  listCouponReport, listAdsReport, listOrdersReport,
+  couponTrend, topCampaigns, issueMonthReport, redeemMonthReport,
+} from "./services/performance.js";
 
 const idParam = (value) => {
   const id = Number(value);
@@ -20,35 +23,49 @@ const idParam = (value) => {
 
 export const PUBLIC_ROUTES = new Set(["POST /auth/login", "GET /health"]);
 
-// Handlers get { db, config, params, query, body, me } and may be async (the router awaits them).
+// Who is calling, for login_history. On Cloudflare, CF-Connecting-IP and request.cf are set by
+// Cloudflare itself; locally (Node, browser mode) they are missing and saved as NULL.
+const clientInfo = (request) => ({
+  ipAddress: request.headers.get("CF-Connecting-IP"),
+  country: request.cf?.country ?? null,
+  userAgent: request.headers.get("User-Agent"),
+});
+
+// Handlers get { db, config, params, query, body, me, request } and may be async (the router awaits them).
 export function buildRoutes() {
   const r = createRouter();
 
   r.get("/health", () => ({ ok: true }));
 
   // LOGIN (all pages)
-  r.post("/auth/login", ({ db, body, config }) => login(db, body, config));
+  r.post("/auth/login", ({ db, body, config, request }) => login(db, body, config, clientInfo(request)));
   r.get("/users/roles", ({ db }) => listUsersWithRoles(db)); // "Send to" dropdowns (filtered by workflows.js)
 
   // HOME (dashboard + Edit Campaign dialog + approval / status dialogs)
-  r.get("/campaigns", ({ db }) => listCampaigns(db));
+  r.get("/campaigns", ({ db, query }) => listCampaigns(db, query)); // ?years=&months= (Month / Year filter)
   r.patch("/campaigns/:id", ({ db, params, body, me }) => updateCampaign(db, idParam(params.id), body, me));
   r.post("/campaigns/:id/activities", ({ db, params, body, me }) => addCampaignActivity(db, idParam(params.id), body, me));
   r.get("/services", ({ db }) => listActiveServiceCatalog(db));
 
   // EDITING & GO-LIVE (its own calls: only the columns it shows; only editor / perf activities)
-  r.get("/editing-go-live", async ({ db }) => (await listCampaigns(db)).map(toEditingGoLiveRow));
+  r.get("/editing-go-live", async ({ db, query }) => (await listCampaigns(db, query)).map(toEditingGoLiveRow));
   r.post("/editing-go-live/:id/activities", async ({ db, params, body, me }) =>
     toEditingGoLiveRow(await addCampaignActivity(db, idParam(params.id), body, me, { allowedWorkflows: ["editor", "perf"] })));
 
   // PIPELINE SUMMARY (one slim row per campaign; the page filters and totals in the browser.
   // /:id = one campaign's statuses + histories for the approval / editor / perf dialogs.
   // Activities from those dialogs use the Home endpoints above.)
-  r.get("/pipeline-summary", async ({ db }) => (await listCampaigns(db)).map(toPipelineSummaryRow));
+  r.get("/pipeline-summary", async ({ db, query }) => (await listCampaigns(db, query)).map(toPipelineSummaryRow));
   r.get("/pipeline-summary/:id", async ({ db, params }) => toPipelineDialogCampaign(await getCampaign(db, idParam(params.id))));
 
-  // META ADS PERFORMANCE
-  r.get("/meta-ads", ({ db }) => listMetaAds(db));
+  // INFLUENCER PERFORMANCE (view only; date filters here, every other filter in the browser)
+  r.get("/influencer-performance/coupons", ({ db, query }) => listCouponReport(db, query));
+  r.get("/influencer-performance/ads", ({ db, query }) => listAdsReport(db, query));
+  r.get("/influencer-performance/orders", ({ db, query }) => listOrdersReport(db, query));
+  r.get("/influencer-performance/coupon-trend", ({ db, query }) => couponTrend(db, query));
+  r.get("/influencer-performance/top-campaigns", ({ db, query }) => topCampaigns(db, query));
+  r.get("/influencer-performance/issue-month", ({ db, query }) => issueMonthReport(db, query));
+  r.get("/influencer-performance/redeem-month", ({ db, query }) => redeemMonthReport(db, query));
 
   // ADD CAMPAIGN
   r.post("/campaigns", async ({ db, body, me }) => created(await createCampaign(db, body, me)));

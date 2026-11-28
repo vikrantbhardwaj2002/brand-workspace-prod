@@ -1,7 +1,10 @@
 // Sample records loaded into a new, empty database by seed.js (first start only).
 // Used only by the backend; the frontend reads everything through the API.
+// The records below (campaigns 1001–1007) are checked by the tests; sampleScenarios.js adds campaigns
+// 1008+ that cover every other scenario. The exports at the end combine both.
+import { scenarioCampaigns, scenarioOrders, scenarioMetaAds, scenarioAgencies, scenarioServices } from "./sampleScenarios.js";
 
-export const campaigns = [
+const baseCampaigns = [
   {
     date: "Jan-2026",
     id: 1001,
@@ -28,8 +31,6 @@ export const campaigns = [
     shares: 372,
     reposts: 4,
     saves: 258,
-    coupons_applied: 35,
-    coupons_redeemed: 34,
     influencer_fee: 7000,
     agency_fee: 0,
     other_cost: 0,
@@ -153,7 +154,7 @@ export const campaigns = [
     cohort: "Jan 2026 · Wave 1",
     video_link: "",
     live_date: "",
-    coupon_code: "WISESTORY100",
+    coupon_code: "", // no Live Date yet, so no coupon (a coupon code needs a Live Date)
     comment_added: "",
     views: null,
     likes: null,
@@ -161,8 +162,6 @@ export const campaigns = [
     shares: null,
     reposts: null,
     saves: null,
-    coupons_applied: null,
-    coupons_redeemed: null,
     influencer_fee: 40000,
     agency_fee: 0,
     other_cost: 0,
@@ -243,8 +242,6 @@ export const campaigns = [
     shares: 294,
     reposts: 1,
     saves: 147,
-    coupons_applied: 22,
-    coupons_redeemed: 21,
     influencer_fee: 35000,
     agency_fee: 3500,
     other_cost: 0,
@@ -390,7 +387,7 @@ export const campaigns = [
     cohort: "Jan 2026 · Wave 1",
     video_link: "",
     live_date: "",
-    coupon_code: "JAYANT100",
+    coupon_code: "", // no Live Date yet, so no coupon (a coupon code needs a Live Date)
     comment_added: "",
     views: null,
     likes: null,
@@ -398,8 +395,6 @@ export const campaigns = [
     shares: null,
     reposts: null,
     saves: null,
-    coupons_applied: null,
-    coupons_redeemed: null,
     influencer_fee: 200000,
     agency_fee: 0,
     other_cost: 0,
@@ -513,7 +508,7 @@ export const campaigns = [
     cohort: "Jan 2026 · Wave 2",
     video_link: "",
     live_date: "",
-    coupon_code: "PALLAVII100",
+    coupon_code: "", // no Live Date yet, so no coupon (a coupon code needs a Live Date)
     comment_added: "",
     views: null,
     likes: null,
@@ -521,8 +516,6 @@ export const campaigns = [
     shares: null,
     reposts: null,
     saves: null,
-    coupons_applied: null,
-    coupons_redeemed: null,
     influencer_fee: 20000,
     agency_fee: 0,
     other_cost: 0,
@@ -622,8 +615,6 @@ export const campaigns = [
     shares: 257,
     reposts: 15,
     saves: 122,
-    coupons_applied: 14,
-    coupons_redeemed: 12,
     influencer_fee: 90000,
     agency_fee: 0,
     other_cost: 0,
@@ -739,7 +730,7 @@ export const campaigns = [
     cohort: "Jan 2026 · Wave 2",
     video_link: "",
     live_date: "",
-    coupon_code: "KIRANN100",
+    coupon_code: "", // no Live Date yet, so no coupon (a coupon code needs a Live Date)
     comment_added: "",
     views: null,
     likes: null,
@@ -747,8 +738,6 @@ export const campaigns = [
     shares: null,
     reposts: null,
     saves: null,
-    coupons_applied: null,
-    coupons_redeemed: null,
     influencer_fee: 65000,
     agency_fee: 0,
     other_cost: 0,
@@ -832,7 +821,7 @@ export const campaigns = [
 ];
 
 // Initial agency records. Audit properties are generated and maintained by utils/api.js.
-export const agencies = [
+const baseAgencies = [
   {
     id: "agency-blue-jelly",
     agency_name: "Blue Jelly",
@@ -865,8 +854,8 @@ export const agencies = [
   },
 ];
 
-// Meta Ads performance — served by its own getMetaAdsPerformance() API call (view-only).
-export const metaAdsPerformance = [
+// Meta Ads performance — one row per ad per report_date; shown on the Influencer Performance page.
+const baseMetaAds = [
   {
     platform: "Android",
     campaign_id: 1001,
@@ -874,6 +863,10 @@ export const metaAdsPerformance = [
     inf_live_date: "2026-01-05",
     perf_live_date: "2026-01-08",
     video_link: "https://www.instagram.com/reel/DTAxwLVD3i1/",
+    report_date: "2026-01-31", // numbers for January 2026
+    funnel: "TOF",
+    location: "Delhi NCR",
+    ad_format: "Reel",
     spends: 12500,
     ctr: 1.82,
     cpv: 0.42,
@@ -893,6 +886,10 @@ export const metaAdsPerformance = [
     inf_live_date: "2026-02-01",
     perf_live_date: "2026-02-06",
     video_link: "https://www.instagram.com/reels/DTnPI3wD3OI/",
+    report_date: "2026-02-28", // numbers for February 2026
+    funnel: "BOF",
+    location: "Mumbai",
+    ad_format: "Story",
     spends: 28500,
     ctr: 2.05,
     cpv: 0.35,
@@ -909,7 +906,7 @@ export const metaAdsPerformance = [
 
 // Category → service catalog, shaped like rows of a SERVICE table.
 // Served by getServiceCatalog() (GET /api/v1/services). Edit here and every dropdown updates.
-export const serviceCatalog = [
+const baseServiceCatalog = [
   { id: 1, category: "Awarness", service_name: "Others", is_active: true },
   { id: 2, category: "Beauty", service_name: "Korean Mani Pedi", is_active: true },
   { id: 3, category: "Beauty", service_name: "Korean Glow Facial", is_active: true },
@@ -974,3 +971,38 @@ export const serviceCatalog = [
   { id: 62, category: "Tonning", service_name: "Tonning", is_active: true },
   { id: 63, category: "Female Hydra", service_name: "Female Hydra", is_active: true },
 ];
+
+// Orders (table `orders`) — one row per order placed with a coupon code, as the order system exports them.
+// A campaign counts the orders with its coupon code dated from its Live Date to its Coupon End Date:
+// coupons applied = orders placed, coupons redeemed = status ORDER COMPLETED, ORDER_COMPLETED or ORDER FEEDBACK DONE.
+//   NAINAXO100 (campaign 1001, 2026-01-05 → 2026-02-04): 6 applied, 4 redeemed
+//     (the 2025-12-28 order is before the Live Date, so it is not counted)
+//   JANIKAA100 (campaign 1003, 2026-02-01 → 2026-03-03): 5 applied, 3 redeemed
+//   TRIPTII100 (campaign 1006, 2026-01-23 → 2026-02-22): 4 applied, 2 redeemed
+const baseCouponOrders = [
+  { coupon_code: "NAINAXO100", order_id: "YM-260106-1042", customer_name: "Ritika Sharma", user_id: "U-482113", order_date: "2026-01-06 10:42:00", booking_date: "2026-01-08", order_status: "ORDER FEEDBACK DONE", city: "Delhi", category: "Female Spa", payment_source: "UPI", additional_comment: "", action_type: "", reason: "", feedback: "Loved the service, very professional.", mobile: "9810000000" },
+  { coupon_code: "NAINAXO100", order_id: "YM-260109-2215", customer_name: "Ananya Gupta", user_id: "U-517402", order_date: "2026-01-09 22:15:00", booking_date: "2026-01-11", order_status: "ORDER COMPLETED", city: "Delhi", category: "Korean Hydraglo Facial", payment_source: "Card", additional_comment: "Customer asked for a morning slot", action_type: "", reason: "", feedback: "", mobile: "9817351273" },
+  { coupon_code: "NAINAXO100", order_id: "YM-260114-1133", customer_name: "Meera Iyer", user_id: "U-390876", order_date: "2026-01-14 11:33:00", booking_date: "2026-01-14", order_status: "ORDER_COMPLETED", city: "Mumbai", category: "Female Spa", payment_source: "paylater", additional_comment: "", action_type: "", reason: "", feedback: "", mobile: "9824702546" },
+  { coupon_code: "NAINAXO100", order_id: "YM-260120-1907", customer_name: "Sneha Kulkarni", user_id: "U-602251", order_date: "2026-01-20 19:07:00", booking_date: "2026-01-23", order_status: "CANCELLED CR", city: "Pune", category: "LHR", payment_source: "Wallet", additional_comment: "", action_type: "Cancelled by customer", reason: "Plans changed", feedback: "", mobile: "9832053819" },
+  { coupon_code: "NAINAXO100", order_id: "YM-260127-0951", customer_name: "Pooja Nair", user_id: "U-448930", order_date: "2026-01-27 09:51:00", booking_date: "2026-01-29", order_status: "ORDER FEEDBACK DONE", city: "Delhi", category: "Female Spa", payment_source: "UPI", additional_comment: "", action_type: "", reason: "", feedback: "Good experience, will book again.", mobile: "9839405092" },
+  { coupon_code: "NAINAXO100", order_id: "YM-260202-1626", customer_name: "Kavya Reddy", user_id: "U-711384", order_date: "2026-02-02 16:26:00", booking_date: "2026-02-06", order_status: "NEW ORDER", city: "Bengaluru", category: "Korean Hydraglo Facial", payment_source: "Card", additional_comment: "Customer asked for a morning slot", action_type: "", reason: "", feedback: "", mobile: "9846756365" },
+  { coupon_code: "NAINAXO100", order_id: "YM-251228-1210", customer_name: "Neha Verma", user_id: "U-305118", order_date: "2025-12-28 12:10:00", booking_date: "2025-12-30", order_status: "ORDER COMPLETED", city: "Delhi", category: "Female Spa", payment_source: "paylater", additional_comment: "", action_type: "", reason: "", feedback: "", mobile: "9854107638" },
+
+  { coupon_code: "JANIKAA100", order_id: "YM-260203-1118", customer_name: "Shreya Joshi", user_id: "U-523907", order_date: "2026-02-03 11:18:00", booking_date: "2026-02-05", order_status: "ORDER COMPLETED", city: "Mumbai", category: "Female Hydra", payment_source: "Wallet", additional_comment: "", action_type: "", reason: "", feedback: "", mobile: "9861458911" },
+  { coupon_code: "JANIKAA100", order_id: "YM-260207-2034", customer_name: "Divya Menon", user_id: "U-634218", order_date: "2026-02-07 20:34:00", booking_date: "2026-02-09", order_status: "ORDER FEEDBACK DONE", city: "Bengaluru", category: "Female Hydra", payment_source: "UPI", additional_comment: "", action_type: "", reason: "", feedback: "Therapist was on time and friendly.", mobile: "9868810184" },
+  { coupon_code: "JANIKAA100", order_id: "YM-260212-1452", customer_name: "Isha Malhotra", user_id: "U-412760", order_date: "2026-02-12 14:52:00", booking_date: "2026-02-15", order_status: "CANCELLED By Agent", city: "Delhi", category: "LHR", payment_source: "Card", additional_comment: "Customer asked for a morning slot", action_type: "Cancelled by customer", reason: "Plans changed", feedback: "", mobile: "9876161457" },
+  { coupon_code: "JANIKAA100", order_id: "YM-260219-1005", customer_name: "Tanvi Desai", user_id: "U-758341", order_date: "2026-02-19 10:05:00", booking_date: "2026-02-20", order_status: "ORDER COMPLETED", city: "Mumbai", category: "", payment_source: "paylater", additional_comment: "", action_type: "", reason: "", feedback: "", mobile: "9883512730" },
+  { coupon_code: "JANIKAA100", order_id: "YM-260226-1748", customer_name: "Aditi Rao", user_id: "U-289054", order_date: "2026-02-26 17:48:00", booking_date: "2026-03-02", order_status: "START JOB", city: "", category: "Female Hydra", payment_source: "Wallet", additional_comment: "", action_type: "", reason: "", feedback: "", mobile: "9890864003" },
+
+  { coupon_code: "TRIPTII100", order_id: "YM-260124-1327", customer_name: "Simran Kaur", user_id: "U-561839", order_date: "2026-01-24 13:27:00", booking_date: "2026-01-26", order_status: "ORDER COMPLETED", city: "Gurugram", category: "Male Spa", payment_source: "UPI", additional_comment: "", action_type: "", reason: "", feedback: "", mobile: "9898215276" },
+  { coupon_code: "TRIPTII100", order_id: "YM-260130-2109", customer_name: "Nikita Bansal", user_id: "U-670425", order_date: "2026-01-30 21:09:00", booking_date: "2026-02-01", order_status: "ORDER ASSIGN TO SERVICE PROVIDER", city: "Delhi", category: "Male Spa", payment_source: "Card", additional_comment: "Customer asked for a morning slot", action_type: "", reason: "", feedback: "", mobile: "9805566549" },
+  { coupon_code: "TRIPTII100", order_id: "YM-260208-0938", customer_name: "Riya Chatterjee", user_id: "U-347192", order_date: "2026-02-08 09:38:00", booking_date: "2026-02-08", order_status: "ORDER FEEDBACK DONE", city: "Gurugram", category: "Male Hydra", payment_source: "paylater", additional_comment: "", action_type: "", reason: "", feedback: "Therapist was on time and friendly.", mobile: "9812917822" },
+  { coupon_code: "TRIPTII100", order_id: "YM-260216-1556", customer_name: "Priyanka Saxena", user_id: "U-492685", order_date: "2026-02-16 15:56:00", booking_date: "2026-02-19", order_status: "CANCEL WB/DUPLICATE/TESTING", city: "Noida", category: "Male Spa", payment_source: "Wallet", additional_comment: "", action_type: "Cancelled by customer", reason: "Plans changed", feedback: "", mobile: "9820269095" },
+];
+
+// ── Everything seed.js loads: the records above + the scenario records ──────────
+export const campaigns = [...baseCampaigns, ...scenarioCampaigns];
+export const agencies = [...baseAgencies, ...scenarioAgencies];
+export const metaAdsPerformance = [...baseMetaAds, ...scenarioMetaAds];
+export const serviceCatalog = [...baseServiceCatalog, ...scenarioServices];
+export const couponOrders = [...baseCouponOrders, ...scenarioOrders];

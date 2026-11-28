@@ -1,5 +1,5 @@
-// Where the API lives. Set VITE_API_BASE_URL at build time for a deployed backend,
-// e.g. VITE_API_BASE_URL=https://api.example.com/api/v1 npm run deploy:server
+// Where the API lives. Production builds read VITE_API_BASE_URL from frontend/.env.production
+// (the Cloudflare Worker's address).
 // Default "/api/v1": in dev, Vite forwards /api to the backend on port 4000 (see vite.config.js).
 const fromVite = typeof import.meta !== "undefined" && import.meta.env ? import.meta.env.VITE_API_BASE_URL : undefined;
 const fromNode = typeof process !== "undefined" ? process.env?.VITE_API_BASE_URL : undefined; // scripts / tests

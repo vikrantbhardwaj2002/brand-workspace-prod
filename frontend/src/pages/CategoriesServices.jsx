@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createCategory, createService, getAllServices, getCategories } from "../utils/api";
 import { toastError, toastSuccess } from "../utils/toast";
+import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
+import { SortableTh, useTableSort } from "../components/SortableHeader";
 
 const INPUT_CLASS = "h-[40px] rounded-lg border border-slate-200 px-3 text-xs text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10";
 const PRIMARY_BUTTON = "inline-flex h-[39px] items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 text-[11px] font-bold text-white shadow-sm transition hover:bg-brand-700 focus:outline-none focus:ring-4 focus:ring-brand-500/15";
@@ -60,6 +62,12 @@ export default function CategoriesServices() {
       (!term || [service.service_name, service.category, service.remarks].some((v) => String(v ?? "").toLowerCase().includes(term)))
     );
   }, [services, selectedCategoryId, search]);
+  // 10 rows a page (client side); back to page 1 when the search changes.
+  // Click a column name to sort (Status sorts Active / Inactive); sorted before paging.
+  const serviceSort = useTableSort(visibleServices, (service, key) =>
+    key === "is_active" ? (service.is_active ? "Active" : "Inactive") : service[key]);
+  const pager = usePagination(serviceSort.sortedRows, (service) => service.id);
+  const scroll = useVisibleRows([pager.pageRows, loading]); // 5 rows in view, the other 5 scroll
 
   const selectedCategory = categories.find((category) => category.id === selectedCategoryId);
 
@@ -187,22 +195,22 @@ export default function CategoriesServices() {
                 <p className="mt-1 text-[10px] text-slate-400">{selectedCategory ? "Add the first service to this category." : "Add a service or change your search."}</p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div ref={scroll.ref} style={scroll.style} className="overflow-x-auto">
                 <table className="w-full min-w-[900px] border-collapse whitespace-nowrap text-left text-[11px]">
                   <thead>
-                    <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-[0.045em] text-slate-500">
-                      <th className="px-4 py-3.5">Service</th>
-                      <th className="px-4 py-3.5">Category</th>
-                      <th className="px-4 py-3.5">Status</th>
-                      <th className="px-4 py-3.5">Remarks</th>
-                      <th className="px-4 py-3.5">Created At</th>
-                      <th className="px-4 py-3.5">Created By</th>
-                      <th className="px-4 py-3.5">Modified At</th>
-                      <th className="px-4 py-3.5">Modified By</th>
+                    <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-[0.045em] text-slate-500 [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50">
+                      <SortableTh sortKey="service_name" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Service</SortableTh>
+                      <SortableTh sortKey="category" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Category</SortableTh>
+                      <SortableTh sortKey="is_active" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Status</SortableTh>
+                      <SortableTh sortKey="remarks" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Remarks</SortableTh>
+                      <SortableTh sortKey="created_at" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Created At</SortableTh>
+                      <SortableTh sortKey="created_by" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Created By</SortableTh>
+                      <SortableTh sortKey="modified_at" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Modified At</SortableTh>
+                      <SortableTh sortKey="modified_by" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Modified By</SortableTh>
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleServices.map((service) => (
+                    {pager.pageRows.map((service) => (
                       <tr key={service.id} className="border-t border-slate-100 text-slate-600 transition hover:bg-slate-50/80">
                         <td className="px-4 py-3.5 font-bold text-slate-700">{service.service_name}</td>
                         <td className="px-4 py-3.5">{service.category}</td>
@@ -222,6 +230,7 @@ export default function CategoriesServices() {
                 </table>
               </div>
             )}
+            <Pagination pager={pager} label="services" />
           </section>
         </div>
       )}

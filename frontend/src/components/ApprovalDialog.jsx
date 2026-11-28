@@ -3,6 +3,7 @@ import { WORKFLOWS, currentStage, nextStages, addActivity } from "../utils/workf
 import { toastError, toastSuccess } from "../utils/toast";
 import SendToField, { useSendTo } from "./SendToField";
 import StageFields, { useStageFields } from "./StageFields";
+import { SortableTh, useTableSort } from "./SortableHeader";
 
 
 const WORKFLOW_KEY = "approval";
@@ -32,6 +33,8 @@ const timestampLabel = (value) => {
 export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_KEY, onClose, onAddActivity }) {
   const roles = user?.roles ?? user?.role ?? [];
   const history = campaign?.[WORKFLOWS[workflowKey].historyKey] ?? [];
+  // Click a column name to sort the activity list (unsorted = as saved).
+  const historySort = useTableSort(history);
   const stage = campaign ? currentStage(campaign, workflowKey) : null;
 
   // Stages this user's role(s) may set from the current stage.
@@ -114,17 +117,17 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
               <table className="w-full min-w-[460px] border-collapse text-left text-[10.5px]">
                 <thead>
                   <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-wide text-slate-500">
-                    <th className="px-3 py-2.5">User</th>
-                    <th className="px-3 py-2.5">Comment</th>
-                    <th className="px-3 py-2.5">Approval status</th>
-                    <th className="px-3 py-2.5">Sent to</th>
-                    <th className="px-3 py-2.5">Created at</th>
+                    <SortableTh sortKey="user" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">User</SortableTh>
+                    <SortableTh sortKey="comment" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">Comment</SortableTh>
+                    <SortableTh sortKey="status" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">Approval status</SortableTh>
+                    <SortableTh sortKey="sent_to" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">Sent to</SortableTh>
+                    <SortableTh sortKey="created_at" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">Created at</SortableTh>
                   </tr>
                 </thead>
                 <tbody>
                   {history.length === 0 ? (
                     <tr><td colSpan={5} className="px-3 py-4 text-center text-slate-400">No activity yet.</td></tr>
-                  ) : history.map((h, i) => (
+                  ) : historySort.sortedRows.map((h, i) => (
                     <tr key={i} className="border-t border-slate-100 align-top text-slate-600">
                       <td className="px-3 py-2.5">{h.user || "—"}</td>
                       <td className="max-w-[220px] whitespace-normal px-3 py-2.5">{h.comment || "—"}</td>

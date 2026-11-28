@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getPipelineSummary,
   getPipelineCampaign,
   addCampaignActivity,
 } from "../utils/api";
 import { useAuth } from "../context/AuthContext";
+import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
+import { SortableTh, useTableSort } from "../components/SortableHeader";
 import { dateParts } from "../utils/dateParts";
 import {
   STATUS_GROUPS,
@@ -17,6 +19,7 @@ import {
 } from "../utils/workflows";
 import ApprovalDialog from "../components/ApprovalDialog";
 import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
+import { SearchableSelect, SearchableMultiSelect } from "../components/SearchableFilter";
 
 /*
  * Pipeline Summary — where every campaign stands in approval, editor and perf, and who acts next.
@@ -220,36 +223,12 @@ const ghostButton =
 const compactSelect =
   "h-[28px] rounded-lg border border-slate-200 bg-white px-2 text-[10px] font-semibold text-slate-600 outline-none transition focus:border-brand-500";
 
+// Month / Year: ticked values with a search box (components/SearchableFilter.jsx). Nothing ticked = all.
 function MultiSelect({ label, allLabel, options, selected, onChange }) {
-  const summary = selected.length === 0
-    ? allLabel
-    : selected.length === 1
-      ? options.find((o) => o.value === selected[0])?.label ?? selected[0]
-      : `${selected.length} selected`;
-  const toggle = (value) =>
-    onChange(selected.includes(value) ? selected.filter((v) => v !== value) : [...selected, value]);
   return (
-    <div className="flex min-w-[150px] flex-col gap-1.5">
-      <span className="text-[10px] font-bold text-slate-500">{label}</span>
-      <details className="relative">
-        <summary className={`flex h-[36px] cursor-pointer list-none items-center justify-between gap-2 overflow-hidden whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-[11px] ${selected.length ? "font-bold text-brand-700" : "text-slate-600"}`}>
-          <span className="truncate">{summary}</span>
-          <span className="text-slate-400">▾</span>
-        </summary>
-        <div className="absolute left-0 top-[41px] z-20 max-h-[260px] w-max min-w-[180px] overflow-auto rounded-[10px] border border-slate-200 bg-white p-2 shadow-[0_12px_34px_rgba(20,30,55,0.14)]">
-          <label className="mb-1 flex cursor-pointer items-center gap-2 border-b border-slate-100 px-2 pb-2.5 pt-2 text-[11px] font-bold text-slate-700">
-            <input type="checkbox" className="accent-brand-600" checked={selected.length === 0} onChange={() => onChange([])} />
-            {allLabel}
-          </label>
-          {options.map((o) => (
-            <label key={o.value} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-[11px] text-slate-600 hover:bg-brand-50">
-              <input type="checkbox" className="accent-brand-600" checked={selected.includes(o.value)} onChange={() => toggle(o.value)} />
-              {o.label}
-            </label>
-          ))}
-        </div>
-      </details>
-    </div>
+    <SearchableMultiSelect label={label} allLabel={allLabel} options={options} selected={selected} onChange={onChange}
+      className="min-w-[150px]" highlightActive
+      triggerClass="h-[36px] w-full rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-600 outline-none focus:border-brand-500" />
   );
 }
 
@@ -277,26 +256,15 @@ function Empty({ children = "No profiles for this filter." }) {
  * groups: [{ label, rows }]. A column with `filter` makes its numbers clickable (shows those profiles).
  */
 function SummaryTable({ firstLabel, groups, columns, onDrill, minWidth = 960 }) {
-  const [sort, setSort] = useState({ key: "submitted", dir: "desc" });
   const computed = useMemo(() => groups.map((g) => ({ ...g, summary: summarize(g.rows) })), [groups]);
   const allRows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
   const total = useMemo(() => summarize(allRows), [allRows]);
-
-  const sorted = useMemo(() => {
-    const list = [...computed];
-    const col = columns.find((c) => c.key === sort.key);
-    list.sort((a, b) => {
-      const av = sort.key === "__label" ? a.label : col ? col.value(a.summary) : 0;
-      const bv = sort.key === "__label" ? b.label : col ? col.value(b.summary) : 0;
-      const diff = typeof av === "string" ? av.localeCompare(bv) : (av ?? -1) - (bv ?? -1);
-      return sort.dir === "asc" ? diff : -diff;
-    });
-    return list;
-  }, [computed, columns, sort]);
-
-  const toggleSort = (key) =>
-    setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: key === "__label" ? "asc" : "desc" }));
-  const arrow = (key) => (sort.key === key ? (sort.dir === "asc" ? " ↑" : " ↓") : "");
+  // Click a column name to sort (opens by Submitted, highest first). The Total row stays last.
+  const { sort, toggle, sortedRows: sorted } = useTableSort(computed, (g, key) => {
+    if (key === "__label") return g.label;
+    const col = columns.find((c) => c.key === key);
+    return col ? col.value(g.summary) : null;
+  }, { key: "submitted", direction: "desc" });
   const show = (col, s) => (col.format ? col.format(col.value(s), s) : col.value(s));
 
   if (!groups.length) return <Empty />;
@@ -319,18 +287,14 @@ function SummaryTable({ firstLabel, groups, columns, onDrill, minWidth = 960 }) 
         <table className="w-full border-collapse text-center text-[11px]" style={{ minWidth }}>
           <thead>
             <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg">
-              <th className="cursor-pointer whitespace-nowrap px-3 py-2.5 text-center" onClick={() => toggleSort("__label")}>
-                {firstLabel}{arrow("__label")}
-              </th>
+              <SortableTh sortKey="__label" sort={sort} onToggle={toggle} align="center" className="whitespace-nowrap px-3 py-2.5 text-center">
+                {firstLabel}
+              </SortableTh>
               {columns.map((c) => (
-                <th
-                  key={c.key}
-                  title={c.tip}
-                  className="cursor-pointer px-3 py-2.5 text-center leading-tight"
-                  onClick={() => toggleSort(c.key)}
-                >
-                  {c.label}{arrow(c.key)}
-                </th>
+                <SortableTh key={c.key} sortKey={c.key} sort={sort} onToggle={toggle} align="center" title={c.tip}
+                  className="px-3 py-2.5 text-center leading-tight">
+                  {c.label}
+                </SortableTh>
               ))}
             </tr>
           </thead>
@@ -417,12 +381,19 @@ function StageLegend({ bars }) {
 }
 
 function StageBars({ bars, firstLabel, groups, columns, onDrill }) {
-  const computed = useMemo(
+  const grouped = useMemo(
     () => groups.map((g) => ({ ...g, summary: summarize(g.rows) })).sort((a, b) => b.summary.submitted - a.summary.submitted),
     [groups]
   );
   const allRows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
   const total = useMemo(() => summarize(allRows), [allRows]);
+  // Click a column name to sort (the bar column sorts by its total). The Total row stays last.
+  const { sort, toggle, sortedRows: computed } = useTableSort(grouped, (g, key) => {
+    if (key === "__label") return g.label;
+    if (key === "__total") return g.summary.submitted;
+    const col = columns.find((c) => c.key === key);
+    return col ? col.value(g.summary) : null;
+  });
   const max = Math.max(1, ...computed.map((g) => g.summary.submitted));
   const show = (col, s) => (col.format ? col.format(col.value(s), s) : col.value(s));
 
@@ -466,11 +437,11 @@ function StageBars({ bars, firstLabel, groups, columns, onDrill }) {
       <table className="w-full min-w-[720px] border-collapse text-[11px]">
         <thead>
           <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg">
-            <th className="px-3 py-2.5 text-left">{firstLabel}</th>
-            <th className="px-3 py-2.5 text-center">{bars.totalHeader}</th>
-            <th className="px-3 py-2.5 text-left" title="The bar splits the total by stage; its length compares rows.">{bars.header}</th>
+            <SortableTh sortKey="__label" sort={sort} onToggle={toggle} className="px-3 py-2.5 text-left">{firstLabel}</SortableTh>
+            <SortableTh sortKey="__total" sort={sort} onToggle={toggle} align="center" className="px-3 py-2.5 text-center">{bars.totalHeader}</SortableTh>
+            <SortableTh sortKey="__total" sort={sort} onToggle={toggle} className="px-3 py-2.5 text-left" title="The bar splits the total by stage; its length compares rows.">{bars.header}</SortableTh>
             {columns.map((c) => (
-              <th key={c.key} title={c.tip} className="px-3 py-2.5 text-center leading-tight">{c.label}</th>
+              <SortableTh key={c.key} sortKey={c.key} sort={sort} onToggle={toggle} align="center" title={c.tip} className="px-3 py-2.5 text-center leading-tight">{c.label}</SortableTh>
             ))}
           </tr>
         </thead>
@@ -528,6 +499,20 @@ function BreakdownPanel({ title, subtitle, className, firstLabel, groups, tableC
 }
 
 function ProfilesDialog({ title, rows, onClose }) {
+  // Click a column name to sort; sorted before paging.
+  const { sort, toggle, sortedRows } = useTableSort(rows, (r, key) => {
+    if (key === "category") return categoryOf(r);
+    if (key === "poc") return pocOf(r);
+    // Date is "2026-11-24" or "Jan-2026": sort both by year, month, then day.
+    if (key === "date") {
+      const { year, month } = dateParts(r.date);
+      return year ? `${year}-${month}-${String(r.date).slice(8, 10) || "00"}` : r.date;
+    }
+    if (key === "amount") return r.amount === "" || r.amount == null ? null : Number(r.amount);
+    return r[key];
+  });
+  const pager = usePagination(sortedRows, (r) => r.id);
+  const scroll = useVisibleRows([pager.pageRows]); // 5 rows in view, the other 5 scroll
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape") onClose(); };
     document.addEventListener("keydown", onKey);
@@ -549,17 +534,22 @@ function ProfilesDialog({ title, rows, onClose }) {
           </div>
           <button type="button" className={ghostButton} onClick={onClose}>Close</button>
         </div>
-        <div className="overflow-auto px-5 py-3">
+        <div ref={scroll.ref} style={scroll.style} className="overflow-x-auto px-5 py-3">
           <table className="w-full min-w-[760px] border-collapse text-center text-[11px]">
             <thead>
-              <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg">
-                <th className="px-2 py-2.5">Profile</th><th className="px-2 py-2.5">Date</th><th className="px-2 py-2.5">Category</th>
-                <th className="px-2 py-2.5">POC</th><th className="px-2 py-2.5">Approval</th><th className="px-2 py-2.5">Editor</th>
-                <th className="px-2 py-2.5">Perf</th><th className="px-2 py-2.5">Total cost</th>
+              <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-[#f5f3ff]">
+                <SortableTh sortKey="influencer_name" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">Profile</SortableTh>
+                <SortableTh sortKey="date" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">Date</SortableTh>
+                <SortableTh sortKey="category" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">Category</SortableTh>
+                <SortableTh sortKey="poc" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">POC</SortableTh>
+                <SortableTh sortKey="approval_status" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">Approval</SortableTh>
+                <SortableTh sortKey="editor_status" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">Editor</SortableTh>
+                <SortableTh sortKey="perf_team_status" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">Perf</SortableTh>
+                <SortableTh sortKey="amount" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">Total cost</SortableTh>
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
+              {pager.pageRows.map((r) => (
                 <tr key={r.id} className="even:bg-slate-50/80 hover:bg-brand-50/50">
                   <td className="px-2 py-2 font-semibold text-ink-800">{r.influencer_name}</td>
                   <td className="px-2 py-2 text-slate-600">{r.date || "—"}</td>
@@ -574,6 +564,7 @@ function ProfilesDialog({ title, rows, onClose }) {
             </tbody>
           </table>
         </div>
+        <Pagination pager={pager} label="profiles" />
       </div>
     </div>
   );
@@ -692,28 +683,45 @@ export default function PipelineSummary() {
   const [drill, setDrill] = useState(null); // { title, rows }
   const [dialog, setDialog] = useState(null); // { type, campaign }
 
+  // Month / Year are filtered on the server: changing them loads that period again. With exactly one
+  // month and one year picked, the month before is loaded too, for the "vs previous month" figures
+  // (the rows are narrowed again below, so the extra rows never show in the tables).
+  const serverPeriod = useMemo(() => {
+    if (months.length !== 1 || years.length !== 1) return { years, months };
+    let m = Number(months[0]) - 1;
+    let y = Number(years[0]);
+    if (m === 0) { m = 12; y -= 1; }
+    return { years: [...new Set([years[0], String(y)])], months: [...new Set([months[0], String(m).padStart(2, "0")])] };
+  }, [months, years]);
+  const periodKey = JSON.stringify(serverPeriod);
+  const latestLoad = useRef(0);
+
   const load = useCallback(async () => {
+    const requestId = ++latestLoad.current;
     setLoading(true);
     setError("");
     try {
-      setRows(await getPipelineSummary());
+      const data = await getPipelineSummary(JSON.parse(periodKey));
+      if (requestId !== latestLoad.current) return; // an older period answered late
+      setRows(data);
       setRefreshedAt(new Date());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Pipeline summary could not be loaded.");
+      if (requestId === latestLoad.current) setError(err instanceof Error ? err.message : "Pipeline summary could not be loaded.");
     } finally {
-      setLoading(false);
+      if (requestId === latestLoad.current) setLoading(false);
     }
-  }, []);
+  }, [periodKey]);
 
   useEffect(() => { load(); }, [load]);
 
   const monthOptions = useMemo(() => MONTHS.map(([value, label]) => ({ value, label })), []);
+  // Last 5 years (+ any picked): the loaded rows only hold the picked period, so they cannot list the years.
   const yearOptions = useMemo(
     () =>
-      [...new Set([...rows.map((r) => dateParts(r.date).year).filter(Boolean), CURRENT_YEAR])]
+      [...new Set([...Array.from({ length: 5 }, (_, i) => String(Number(CURRENT_YEAR) - i)), ...years])]
         .sort((a, b) => b.localeCompare(a))
         .map((y) => ({ value: y, label: y })),
-    [rows]
+    [years]
   );
 
   const filtered = useMemo(
@@ -755,6 +763,11 @@ export default function PipelineSummary() {
       .filter((i) => !actorFilter || i.actor === actorFilter)
       .sort((a, b) => (b.days ?? -1) - (a.days ?? -1));
   }, [allItems, daysFilter, threshold, stageFilter, actorFilter]);
+  // 10 rows a page (client side); back to page 1 when the filters change.
+  // Click a column name to sort; sorted before paging. Unsorted = Days waiting, highest first.
+  const itemsSort = useTableSort(items, (i, key) => (key === "profile" ? i.row.influencer_name : i[key]));
+  const itemsPager = usePagination(itemsSort.sortedRows, (item) => item.key);
+  const itemsScroll = useVisibleRows([itemsPager.pageRows]); // 5 rows in view, the other 5 scroll
 
 
 
@@ -806,7 +819,7 @@ export default function PipelineSummary() {
     downloadCsv(
       "needs-action.csv",
       ["Profile", "POC", "Stage", "Waiting on", "Waiting since", "Days waiting", "Times sent back"],
-      items.map((i) => [i.row.influencer_name, pocOf(i.row), i.stage, i.actor, dateLabel(i.since), i.days ?? "", i.sentBack])
+      itemsSort.sortedRows.map((i) => [i.row.influencer_name, pocOf(i.row), i.stage, i.actor, dateLabel(i.since), i.days ?? "", i.sentBack])
     );
 
   const delta = (key) => {
@@ -958,14 +971,10 @@ export default function PipelineSummary() {
                 </button>
               ))}
             </div>
-            <select className={compactSelect} value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} aria-label="Stage">
-              <option value="">All stages</option>
-              {stageOptions.map((st) => <option key={st} value={st}>{st}</option>)}
-            </select>
-            <select className={compactSelect} value={actorFilter} onChange={(e) => setActorFilter(e.target.value)} aria-label="Waiting on">
-              <option value="">Waiting on: everyone</option>
-              {actorOptions.map((a) => <option key={a} value={a}>{a}</option>)}
-            </select>
+            <SearchableSelect label="Stage" showLabel={false} value={stageFilter} onChange={setStageFilter} allLabel="All stages"
+              options={stageOptions} triggerClass={compactSelect} />
+            <SearchableSelect label="Waiting on" showLabel={false} value={actorFilter} onChange={setActorFilter} allLabel="Waiting on: everyone"
+              options={actorOptions} triggerClass={compactSelect} />
             <button type="button" className="rounded-md px-2 py-1 text-[10px] font-semibold text-slate-500 transition hover:bg-slate-50 hover:text-brand-700" onClick={exportNeedsAction}>
               Export CSV
             </button>
@@ -975,20 +984,21 @@ export default function PipelineSummary() {
         {items.length === 0 ? (
           <Empty>{allItems.length ? "Nothing matches these filters." : "No profiles for this filter."}</Empty>
         ) : (
-          <div className="overflow-x-auto px-4 pb-4 sm:px-5">
+          <>
+          <div ref={itemsScroll.ref} style={itemsScroll.style} className="overflow-x-auto px-4 pb-4 sm:px-5">
             <table className="w-full min-w-[760px] border-collapse text-center text-[11px]">
               <thead>
-                <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg">
-                  <th className="px-3 py-2.5">Profile</th>
-                  <th className="px-3 py-2.5">Stage</th>
-                  <th className="px-3 py-2.5">Waiting on</th>
-                  <th className="px-3 py-2.5">Waiting since</th>
-                  <th className="px-3 py-2.5" title="Today minus Waiting since, in whole days.">Days waiting</th>
-                  <th className="px-3 py-2.5" title="Times this stage was sent back (Changes Requested; editor also Sent for approval → WIP; perf Rejected).">Times sent back</th>
+                <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-[#f5f3ff]">
+                  <SortableTh sortKey="profile" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2.5">Profile</SortableTh>
+                  <SortableTh sortKey="stage" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2.5">Stage</SortableTh>
+                  <SortableTh sortKey="actor" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2.5">Waiting on</SortableTh>
+                  <SortableTh sortKey="since" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2.5">Waiting since</SortableTh>
+                  <SortableTh sortKey="days" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2.5" title="Today minus Waiting since, in whole days.">Days waiting</SortableTh>
+                  <SortableTh sortKey="sentBack" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2.5" title="Times this stage was sent back (Changes Requested; editor also Sent for approval → WIP; perf Rejected).">Times sent back</SortableTh>
                 </tr>
               </thead>
               <tbody>
-                {items.map((i) => {
+                {itemsPager.pageRows.map((i) => {
                   const over = (i.days ?? 0) > threshold;
                   return (
                     <tr
@@ -1018,6 +1028,8 @@ export default function PipelineSummary() {
               </tbody>
             </table>
           </div>
+          <Pagination pager={itemsPager} label="profiles" />
+          </>
         )}
       </Panel>
 

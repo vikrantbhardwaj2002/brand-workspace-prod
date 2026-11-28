@@ -8,11 +8,13 @@
     "build": "npm --prefix frontend run build",
     "build:browser": "npm --prefix frontend run build:browser",
     "preview": "npm --prefix frontend run preview",
+    "deploy:all": "bash deploy-all.sh",
     "deploy": "npm --prefix frontend run deploy",
-    "deploy:server": "npm --prefix frontend run deploy:server",
     "backend": "npm --prefix backend run dev",
     "backend:test": "npm --prefix backend test",
+    "backend:migrate": "npm --prefix backend run migrate",
     "backend:reset-db": "npm --prefix backend run reset-db",
+    "backend:dummy-orders": "npm --prefix backend run dummy-orders --",
     "backend:deploy": "npm --prefix backend run cf:deploy"
   }
 }

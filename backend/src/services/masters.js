@@ -1,4 +1,4 @@
-// Agencies, categories & services, and Meta Ads.
+// Agencies, and categories & services.
 import { badRequest, conflict, notFound } from "../http.js";
 import { nowIso } from "../db/database.js";
 
@@ -103,12 +103,3 @@ export async function createService(db, input, me) {
     categoryId, serviceName, clean(input.remarks), now, me.id, now, me.id);
   return (await listAllServices(db)).find((s) => s.id === id);
 }
-
-/* ── Meta Ads (view only) ─────────────────────────────────────────────────── */
-
-// Influencer name, influencer live date and video link come from the campaign (not stored twice).
-export const listMetaAds = async (db) => (await db.all(`
-  SELECT m.platform, m.campaign_id, c.influencer_name, c.live_date AS inf_live_date, m.perf_live_date, c.video_link,
-         m.spends, m.ctr, m.cpv, m.cpi, m.cpr, m.cpla, m.hook_pct, m.hold_pct, m.vtr25, m.vtr50, m.vtr100
-  FROM meta_ads_performance m JOIN influencer_campaigns c ON c.id = m.campaign_id
-  ORDER BY m.id`)).map(plain);

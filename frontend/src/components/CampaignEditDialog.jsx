@@ -82,7 +82,7 @@ const GROUPS = [
   },
   {
     title: "Campaign Details",
-    fields: ["live_date", "video_link", "editor_assigned_to", "editor_assigned_to_remarks", "ad_code", "ad_rights_days", "coupon_code", "comment_added"],
+    fields: ["live_date", "video_link", "editor_assigned_to", "editor_assigned_to_remarks", "ad_code", "ad_rights_days", "coupon_code", "coupon_end_date", "comment_added"],
   },
   { title: "Performance", fields: ["views", "likes", "comments", "shares", "reposts", "saves", "total_engagement"] },
 ];
@@ -95,7 +95,7 @@ const LABELS = {
   category: "Category", services: "Services", cohort: "Cohort", live_date: "Live Date",
   video_link: "Video Link", editor_assigned_to: "Editor Assigned To",
   editor_assigned_to_remarks: "Editor Assigned To Remarks",
-  ad_code: "AD Code", ad_rights_days: "Ads Rights (Days)", coupon_code: "Coupon Code",
+  ad_code: "AD Code", ad_rights_days: "Ads Rights (Days)", coupon_code: "Coupon Code", coupon_end_date: "Coupon End Date",
   comment_added: "Comment Added?", influencer_fee: "Influencer Fee", agency_fee: "Agency Fee",
   other_cost: "Other Cost", male_audience_pct: "Male Audience %", female_audience_pct: "Female Audience %",
   views: "Views", likes: "Likes", comments: "Comments", shares: "Shares", reposts: "Reposts",
@@ -202,13 +202,16 @@ function SearchableSelect({ id, value, options = [], placeholder, disabled = fal
   );
 }
 
+const hasCouponCode = (values) => String(values?.coupon_code ?? "").trim() !== "";
+
 function CampaignField({ name, value, values, onChange, catalog }) {
   const label = LABELS[name] || name.replaceAll("_", " ").replace(/\b\w/g, (character) => character.toUpperCase());
   const options = getOptions(name, values, catalog);
   const isNumeric = NUMBER_FIELDS.has(name);
-  const isRequired = name === "influencer_name";
+  // Live Date becomes required as soon as a Coupon Code is entered (the server checks the same).
+  const isRequired = name === "influencer_name" || (name === "live_date" && hasCouponCode(values));
   const disabled = name === "poc";
-  const inputType = name === "live_date" ? "date" : name === "profile_url" || name === "video_link" ? "url" : name === "mobile" ? "tel" : isNumeric ? "number" : "text";
+  const inputType = name === "live_date" || name === "coupon_end_date" ? "date" : name === "profile_url" || name === "video_link" ? "url" : name === "mobile" ? "tel" : isNumeric ? "number" : "text";
 
   return (
     <div className="bw-edit-field">
@@ -300,6 +303,19 @@ export default function CampaignEditDialog({ open = false, campaign = {}, onSave
         setError(`${LABELS[key]} must be between 0 and 100.`);
         return;
       }
+    }
+    if (hasCouponCode(values) && !String(values.live_date ?? "").trim()) {
+      setError("Live Date is required when a Coupon Code is entered.");
+      document.getElementById("edit-live_date")?.focus();
+      return;
+    }
+    // Same rules as the server; reusing a code (another campaign's dates) is checked by the server.
+    const couponEnd = String(values.coupon_end_date ?? "").trim();
+    const liveDate = String(values.live_date ?? "").trim();
+    if (couponEnd && liveDate && couponEnd < liveDate) {
+      setError("Coupon End Date cannot be before Live Date.");
+      document.getElementById("edit-coupon_end_date")?.focus();
+      return;
     }
 
     setSaving(true); // locks every field until the API answers

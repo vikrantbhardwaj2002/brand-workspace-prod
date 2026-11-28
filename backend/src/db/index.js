@@ -1,5 +1,5 @@
-// Node only: opens the SQLite file (node:sqlite), applies backend/migrations/*.sql, then the
-// older fixes in migrate.js, and loads the sample data the first time. Returns the async database (database.js)
+// Node only: opens the SQLite file (node:sqlite), applies the older fixes in migrate.js, then
+// backend/migrations/*.sql, and loads the sample data the first time. Returns the async database (database.js)
 // that routes and services use. Production (Cloudflare D1) does not use this file.
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
@@ -21,8 +21,8 @@ export function openDatabase(dbPath = DEFAULT_DB_PATH) {
   if (dbPath !== ":memory:") fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const raw = new DatabaseSync(dbPath);
   raw.exec("PRAGMA foreign_keys = ON");
+  migrate(raw); // databases made before backend/migrations/ existed (does nothing on a new one)
   applyMigrations(raw, readMigrationFiles());
-  migrate(raw); // databases made before backend/migrations/ existed
   const { count } = raw.prepare("SELECT COUNT(*) AS count FROM users").get();
   if (count === 0) withTransaction(raw, () => seed(raw));
   else encodeOldPasswords(raw);

@@ -9,9 +9,8 @@ import tailwindcss from "@tailwindcss/vite";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export default defineConfig({
-  // Served under https://<username>.github.io/brand-workspace/ on GitHub Pages.
-  // In dev this is effectively "/", so `npm run dev` is unaffected.
-  base: "/brand-workspace/",
+  // Cloudflare Pages serves the site at the root of its own address (https://<project>.pages.dev/).
+  base: "/",
   plugins: [react(), tailwindcss()],
   server: {
     fs: { allow: [repoRoot] },

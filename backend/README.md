@@ -33,13 +33,15 @@ npm run dev              # the React app, talking to the backend through Vite's 
 ```
 
 The frontend has no mock data: it always needs this backend (or a production one) running.
-For a deployed build set `VITE_API_BASE_URL=https://<your-api>/api/v1`; GitHub Pages hosts only the frontend.
+Deployed builds read the API address from `frontend/.env.production`; Cloudflare Pages hosts the frontend.
 
 | Command | What it does |
 |---|---|
 | `npm run backend` | Start the API for local use (port `PORT`, default 4000; `--dev`, so no `JWT_SECRET` needed) |
 | `npm run backend:test` | End-to-end tests of every endpoint and rule (in-memory database) |
+| `npm run backend:migrate` | Apply new files in `backend/migrations/` to the LOCAL database without starting the server (restart a running backend afterwards). D1: `npm run cf:migrate` |
 | `npm run backend:reset-db` | Delete the database; it is re-created with sample data on next start |
+| `npm run backend:dummy-orders` | Local only: add 40 dummy coupon orders per live campaign (cities, categories, statuses) for the Influencer Performance page. `npm run backend:dummy-orders -- --remove` deletes them. They are never exported to D1 |
 
 Settings (environment variables): `PORT`, `DB_PATH` (`:memory:` for a throw-away DB),
 `JWT_SECRET`, `TOKEN_TTL_SECONDS`, `CORS_ORIGINS`.
@@ -53,6 +55,11 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 
 After 10 wrong passwords for one email, sign-in for that email pauses for 15 minutes
 (`429 TOO_MANY_ATTEMPTS`); a correct sign-in clears the count (table `login_attempts`).
+
+Every sign-in try, successful or not, is saved in `login_history`: user, email, result, the
+exact failure reason (`UNKNOWN_EMAIL`, `INACTIVE_USER`, `WRONG_PASSWORD`, `TOO_MANY_ATTEMPTS`),
+method, IP address, country, browser and time. The browser still only ever sees "Invalid email
+or password." Rows older than 90 days are deleted on the next sign-in.
 
 ### Sign-in accounts (sample data)
 
@@ -77,7 +84,7 @@ the frontend shows `message` in the red toast.
 | Page | Method & path | Body → Response |
 |---|---|---|
 | Login | `POST /auth/login` | `{ email, password }` → `{ token, user }` |
-| Home | `GET /campaigns` | → `Campaign[]` |
+| Home | `GET /campaigns?years=2025,2026&months=1,3` | → `Campaign[]`. Optional Month / Year filter on the campaign's `date` (`2026-01-31` or `Jan-2026`); also on `/editing-go-live` (`?year=&month=`) and `/pipeline-summary`. Every other filter runs in the browser |
 | | `PATCH /campaigns/:id` | editable fields → `Campaign` (statuses ignored) |
 | | `POST /campaigns/:id/activities` | `{ workflow, status, comment, …extras }` → `Campaign` |
 | | `GET /services` | → active `{ id, category, service_name, is_active }[]` |
@@ -85,7 +92,13 @@ the frontend shows `message` in the red toast.
 | | `POST /editing-go-live/:id/activities` | same as above, `workflow` must be `editor` or `perf` → row |
 | Pipeline Summary | `GET /pipeline-summary` | → one slim row per campaign: statuses, "Send to" names, editor, amount, since date and times sent back per workflow, approved date, dropped after approval. No histories or personal fields |
 | | `GET /pipeline-summary/:id` | → one campaign's statuses + histories for the approval / editor / perf dialogs (no personal fields) |
-| Meta Ads | `GET /meta-ads` | → rows (view only) |
+| Influencer Performance | `GET /influencer-performance/coupons?year=&month=` | → campaigns with a Live Date and coupon code: total_cost, coupons_applied, coupons_redeemed, cancelled_orders, and coupons_applied split by days after the Live Date: orders_0_7, orders_8_14, orders_15_30, orders_31_plus (year/month filter the Live Date) |
+| | `GET /influencer-performance/ads?year=&month=&report_month=YYYY-MM` | → Meta Ads rows with campaign details (report_month filters report_date). Other filters run in the browser |
+| | `GET /influencer-performance/orders?year=&month=` | → coupon orders of those campaigns (coupon period only) with customer, status, payment and campaign fields; `category_name` = the order's category, else the campaign's; `city` and `order_category` = the order's own (blank when none), for the City × Category matrix |
+| | `GET /influencer-performance/coupon-trend?date_by=booking\|order\|live` | Coupon Insights (lifetime, no page filters; campaigns with a Live Date and coupon code, orders linked as above). → `{ date_by, months: [{ month: "YYYY-MM", coupons_applied, coupons_redeemed, cancelled_orders }] }` per month of the order's booking / order date or the campaign's live date; every month from the first to the last with data (gaps = 0). Default `booking` |
+| | `GET /influencer-performance/top-campaigns?rank_by=applied\|redeemed` | → `{ rank_by, campaigns: [...] }`: DENSE_RANK by the metric, every campaign ranked 1–5 (ties can give more than 5 rows), 0s left out; within a rank: the other metric desc, then campaign_id. Fields: campaign_rank, campaign_id, influencer_name, profile_url, live_date, video_link, coupons_applied, coupons_redeemed, cancelled_orders |
+| | `GET /influencer-performance/issue-month?metric=applied\|redeemed` | → `{ metric, months: [{ month, coupons_issued, total, same_month, m1, m2, m3_plus }] }`: one row per Live month; coupons_issued = campaigns live that month; orders split by calendar months from the Live month to the order_date month (3+ = m3_plus) |
+| | `GET /influencer-performance/redeem-month?metric=applied\|redeemed&date_by=booking\|order` | → same shape; one row per month of the order's booking / order date; coupons_issued = campaigns live that month; orders split by the coupon's age (redeem month − Live month). Default `booking` |
 | Add Campaign | `POST /campaigns` | campaign fields → `201 Campaign` |
 | Agencies | `GET /agencies` · `POST /agencies` · `PATCH /agencies/:id` | `{ agency_name, poc, mobile_number }` |
 | Categories & Services | `GET /categories` · `POST /categories` | `{ name, remarks }` |
@@ -139,7 +152,7 @@ npx wrangler d1 execute brand-workspace --remote --file=d1-import.sql
   `editor_status_history` **and** set `approval_status`, `editor_status` on the campaign — in one
   transaction. Perf team gets **nothing yet**: `perf_team_status` stays `NULL` with no
   `perf_team_history` until editor status is Closed (see below).
-- `end_date = live_date + 30 days`. Audit fields = now / signed-in user.
+- `coupon_end_date` is never filled automatically (see **Coupon codes**). Audit fields = now / signed-in user.
 
 **Edit campaign** (`PATCH /campaigns/:id`)
 - Only editable fields change. Workflow statuses, histories, POC, computed and audit fields
@@ -155,7 +168,7 @@ npx wrangler d1 execute brand-workspace --remote --file=d1-import.sql
    - `fields: ["sent_to"]` (**Sent for approval**, approval and editor) → a person with the stage's
      role, saved on the history row and the campaign's `*_sent_to` column.
    - `fields: ["live_date", "video_link"]` (approval **Live**) → saved on the campaign
-     (`live_date` YYYY-MM-DD, `end_date = live_date + 30 days`).
+     (`live_date` YYYY-MM-DD; the coupon rules are checked again with the new Live Date).
 3. One transaction: insert the history row (who = signed-in user, comment → `remarks`) and set the
    campaign's status column — so the status always equals the last history row.
    Editor steps also save `editor_output_url`; perf steps save `per_live_date` and `ads_name`.
@@ -178,13 +191,29 @@ admin can act at every stage of an open workflow.
 
 **Validation** — unknown category/service, agency or editor → 400 · service required when a
 category is chosen (the campaign stores only `service_id`) · audience % 0–100 · numbers ≥ 0 ·
-dates `YYYY-MM-DD` · city ≤ 25 chars · coupon code, agency name, category name and
-service-within-category are unique → 409.
+dates `YYYY-MM-DD` · city ≤ 25 chars · agency name, category name and service-within-category are
+unique → 409.
+
+**Coupon codes** (`assertCouponRules` in `services/campaigns.js`, on create, edit and the approval
+"Live" step) — a coupon runs from the campaign's **Live Date** to its **Coupon End Date**
+(`coupon_end_date`, entered by the user; blank = still running):
+- a coupon code needs a Live Date → 400 · Coupon End Date cannot be before Live Date → 400
+- the same code can be used again, by one campaign at a time (capital/small letters ignored):
+  an earlier campaign with the code must have a Coupon End Date before the new Live Date → 409
+  ("still open" / "used until …"); a later campaign with the code must start after this one's
+  Coupon End Date → 409.
+- coupons applied / redeemed on a campaign count only the sales of its own period
+  (`order_date` between Live Date and Coupon End Date).
 
 **Computed, never stored** (as on the ERD note): `total_engagement = likes + comments + shares +
-reposts + saves` · `coupons_applied = SUM(coupon_sales.coupon_applied)` and
-`coupons_redeemed = SUM(coupon_sales.num_of_orders)` by coupon code · `total_cost = influencer_fee +
+reposts + saves` · `orders` holds one row per order placed with a coupon code (order_id, customer_name, user_id, mobile,
+order_date, booking_date, order_status, payment_source, action_type, reason, feedback,
+additional_comment): `coupons_applied` = number of orders
+placed, `coupons_redeemed` = orders whose `order_status` is `ORDER COMPLETED`, `ORDER_COMPLETED` or
+`ORDER FEEDBACK DONE` (capital/small letters ignored), both by coupon code · `total_cost = influencer_fee +
 agency_fee + other_cost` · Meta Ads `influencer_name`, `inf_live_date`, `video_link` come from the campaign.
+Meta Ads rows are one per ad per reporting period: `report_date` (the date the numbers are for;
+month = `substr(report_date, 1, 7)`), plus `funnel`, `location`, `ad_format`.
 
 ## Names in the API, IDs in the database
 
@@ -207,7 +236,7 @@ The UI works with names; the tables store foreign keys. `services/lookups.js` co
   `"2026-11-24"` (Add Campaign). Stored as text here; pick one format.
 - Sample-data fields `video_url` and `data_last_updated` are not in the ERD and not used by any
   screen, so they are not stored.
-- Coupon sales are seeded as one total row per coupon; real data will come from the sales job.
+- Orders (`orders`) are seeded as one row per order (sample data); real data will come from the order system.
 
 ## Moving to Spring Boot + PostgreSQL
 
@@ -243,9 +272,12 @@ backend/
   src/db/migrate.js        legacy fixes for local databases made before migrations/ existed
   src/db/index.js          Node only: open DB file, apply migrations, seed on first run
   src/db/seed.js           loads sampleData.js + sign-in accounts on first start
-  src/db/sampleData.js     the sample campaigns, agencies, Meta Ads rows and service catalog
+  src/db/sampleData.js     the sample campaigns, agencies, Meta Ads rows and service catalog (1001–1007, used by the tests)
+  src/db/sampleScenarios.js  campaigns 1008+ with their orders / ads, built from short definitions to cover every scenario
+                             (all workflow states, coupon periods and reuse, order edge cases, insight lags and Top 5 ties)
   src/services/campaigns.js  campaign + workflow business logic
-  src/services/masters.js    agencies, categories & services, Meta Ads
+  src/services/masters.js    agencies, categories & services
+  src/services/performance.js  Influencer Performance reports (coupons, Meta Ads)
   src/services/lookups.js    name → id conversions
   src/services/users.js      login
   test/api.test.js         end-to-end tests

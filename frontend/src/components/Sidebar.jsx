@@ -1,16 +1,21 @@
 import React from "react";
+import { useAuth } from "../context/AuthContext";
+import { isPerfOnly, PERF_ONLY_HOME } from "../utils/auth";
 
 const navItems = [
   { path: "/", label: "Home", icon: "⌂" },
   { path: "/pipeline-summary", label: "Pipeline Summary", icon: "▦" },
   { path: "/editing-go-live", label: "Editing & Go-Live", icon: "↗" },
-  { path: "/meta-ads-performance", label: "Meta Ads Performance", icon: "◎" },
+  { path: "/influencer-performance", label: "Influencer Performance", icon: "◎" },
   { path: "/add-influencer-campaign", label: "Add Campaign", icon: "+" },
   { path: "/agency-details", label: "Agencies", icon: "▤" },
   { path: "/categories-services", label: "Categories & Services", icon: "☰" },
 ];
 
 export default function Sidebar({ collapsed, mobileOpen, activePath, onToggleCollapse, onNavigate, onCloseMobile }) {
+  const { user } = useAuth();
+  // Perf-team-only users see just the one page they can open.
+  const items = isPerfOnly(user) ? navItems.filter((item) => item.path === PERF_ONLY_HOME) : navItems;
   return (
     <>
       {mobileOpen && (
@@ -63,7 +68,7 @@ export default function Sidebar({ collapsed, mobileOpen, activePath, onToggleCol
             Workspace
           </div>
           <nav className="flex flex-col gap-[5px]">
-            {navItems.map((item) => {
+            {items.map((item) => {
               const active = item.path === "/" ? activePath === "/" || activePath === "/home" : activePath === item.path;
               return (
                 <a

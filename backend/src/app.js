@@ -36,7 +36,7 @@ export async function handleRequest(request, { db, config, log = console }) {
     const me = isPublic ? null : await requireUser(request.headers.get("Authorization"), db, config);
     const body = request.method === "GET" ? {} : await readJson(request);
 
-    const result = await match.handler({ db, config, params: match.params, query: url.searchParams, body, me });
+    const result = await match.handler({ db, config, params: match.params, query: url.searchParams, body, me, request });
     return isCreated(result) ? jsonResponse(201, result.body, cors) : jsonResponse(200, result, cors);
   } catch (error) {
     if (error instanceof HttpError) {

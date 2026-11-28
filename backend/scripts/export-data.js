@@ -6,12 +6,13 @@
 //
 // Reads backend/data/brand_workspace.db (or DB_PATH). Start the local backend once first, so the
 // file has had every migration and its passwords are base64-encoded.
-// Skipped: d1_migrations (D1 keeps its own) and login_attempts (temporary counts).
+// Skipped: d1_migrations (D1 keeps its own), login_attempts (temporary counts) and
+// login_history (local test sign-ins, not real ones). Dummy orders (scripts/dummy-orders.js) are left out too.
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import { DEFAULT_DB_PATH } from "../src/db/index.js";
 
-const SKIPPED_TABLES = new Set(["d1_migrations", "login_attempts"]);
+const SKIPPED_TABLES = new Set(["d1_migrations", "login_attempts", "login_history"]);
 const OUTPUT = "d1-import.sql";
 
 const db = new DatabaseSync(DEFAULT_DB_PATH, { readOnly: true });
@@ -49,7 +50,9 @@ function sqlValue(value) {
 const lines = ["PRAGMA defer_foreign_keys = true;"];
 let total = 0;
 for (const table of tables) {
-  const rows = db.prepare(`SELECT * FROM "${table}" ORDER BY rowid`).all(); // users: the system user (id 1) first
+  // Dummy orders from scripts/dummy-orders.js (order_id "DUMMY-…") never go to D1.
+  const notDummy = table === "orders" ? "WHERE order_id NOT LIKE 'DUMMY-%'" : "";
+  const rows = db.prepare(`SELECT * FROM "${table}" ${notDummy} ORDER BY rowid`).all(); // users: the system user (id 1) first
   for (const row of rows) {
     const columns = Object.keys(row);
     lines.push(`INSERT INTO "${table}" (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map((c) => sqlValue(row[c])).join(", ")});`);

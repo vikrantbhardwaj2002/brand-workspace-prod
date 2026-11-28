@@ -30,6 +30,9 @@ button:focus-visible,a:focus-visible{outline:3px solid rgba(71,85,105,.2);outlin
 .campaignTable-component .table-wrap{overflow:auto;max-height:570px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y}
 .campaignTable-component .data-table{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;font-size:10.5px}
 .campaignTable-component .data-table th{position:sticky;top:0;background:#efebfa;color:#374151;font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;text-align:left;padding:10px 12px;white-space:normal;vertical-align:middle;z-index:2;border-top:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb}
+.campaignTable-component .data-table th .th-sort{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;border-radius:0;background:none;color:inherit;font:inherit;text-transform:inherit;letter-spacing:inherit;text-align:inherit;cursor:pointer}
+.campaignTable-component .data-table th .th-sort:hover,.campaignTable-component .data-table th .th-sort.active{color:#5f3dc4}
+.campaignTable-component .data-table th .th-arrow{font-size:8px;flex-shrink:0}
 .campaignTable-component .data-table th .th-label{display:inline-block;white-space:normal;overflow-wrap:normal;word-break:normal;hyphens:none;min-width:56px;max-width:120px;line-height:1.35}
 .campaignTable-component .data-table td{padding:12px;border-bottom:1px solid #f1eff7;white-space:nowrap;color:#374151;font-variant-numeric:tabular-nums;background:#fff}
 .campaignTable-component .data-table tbody tr:hover td{background:#f9fafb}
@@ -110,7 +113,7 @@ button:focus-visible,a:focus-visible{outline:3px solid rgba(71,85,105,.2);outlin
 .campaignTable-component .approval-trigger:hover .approval-cancelled{filter:brightness(.97)}
 
 .campaignTable-component .empty{padding:35px;text-align:center;color:#6b7280;font-size:12px}
-.campaignTable-component .table-foot{padding:11px 16px;color:#6b7280;font-size:10px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fff}
+.campaignTable-component .table-foot{padding:11px 16px;color:#6b7280;font-size:10px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fff}.campaign-pager{display:inline-flex;align-items:center;gap:8px}.campaign-pager[hidden]{display:none}.campaign-pager button{height:28px;padding:0 12px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;color:#475569;font-size:10px;font-weight:700;cursor:pointer}.campaign-pager button:hover:not(:disabled){background:#f8fafc}.campaign-pager button:disabled{opacity:.4;cursor:not-allowed}
 .campaignTable-component .desktop-campaign{display:block}
 
 /* Center-align all table headers and values */
@@ -194,6 +197,12 @@ export default function CampaignTable() {
 
           <div className="table-foot">
             <span id="footerCount">Campaign records</span>
+            {/* Pages of 10 rows; Home.jsx's script fills these in and hides them when there is one page. */}
+            <span id="campaignPager" className="campaign-pager" hidden>
+              <button type="button" id="pagerPrev" aria-label="Previous page">‹ Prev</button>
+              <span id="pagerInfo">Page 1 of 1</span>
+              <button type="button" id="pagerNext" aria-label="Next page">Next ›</button>
+            </span>
             <span>Currency: INR</span>
           </div>
         </div>

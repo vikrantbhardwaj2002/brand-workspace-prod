@@ -10,6 +10,7 @@ const USER_KEY = "brand-workspace-user";
 
 // Sample admin account created by the backend seed (backend/src/db/seed.js), shown as a hint on
 // the sign-in page. Remove the hint (Login.jsx) before going to production.
+// Shown on the sign-in page in browser (demo) mode only, where it is the sample data's admin.
 export const DEMO_LOGIN = { email: "admin@yesmadam.com", password: "admin123" };
 
 const decode = (segment) => {
@@ -37,6 +38,15 @@ export function parseToken(token) {
     email: payload.email,
     roles: payload.roles || [],
   };
+}
+
+// Users whose only role is perf_team may open just the Editing & Go-Live page.
+// Someone with perf_team plus any other role keeps full access.
+export const PERF_ONLY_HOME = "/editing-go-live";
+
+export function isPerfOnly(user) {
+  const roles = user?.roles || [];
+  return roles.length === 1 && roles[0] === "perf_team";
 }
 
 export function getToken() {

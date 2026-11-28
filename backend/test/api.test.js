@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { openDatabase } from "../src/db/index.js";
 import { migrate } from "../src/db/migrate.js";
 import { createServer } from "../src/server.js";
+import { campaigns as sampleCampaigns } from "../src/db/sampleData.js";
 
 let server;
 let base;
@@ -86,7 +87,7 @@ test("auth: wrong password → 401, no token → 401, login returns the user", a
 test("GET /campaigns returns the UI shape with computed fields", async () => {
   const { status, body } = await as("admin").get("/campaigns");
   assert.equal(status, 200);
-  assert.equal(body.length, 7);
+  assert.equal(body.length, sampleCampaigns.length); // 1001–1007 + the scenario campaigns (sampleScenarios.js)
   const c = body.find((x) => x.id === 1001);
   assert.equal(c.category, "Beauty");
   assert.equal(c.services, "Korean Waxing ritual");
@@ -94,10 +95,10 @@ test("GET /campaigns returns the UI shape with computed fields", async () => {
   assert.equal(c.poc, "kashish");
   assert.equal(c.editor_assigned_to, "Priya Mehta");
   assert.equal(c.approval_status, "Live");
-  assert.equal(c.end_date, "2026-02-04"); // live_date 2026-01-05 + 30 days
+  assert.equal(c.coupon_end_date, "2026-02-04"); // sample data: coupons end 30 days after going live
   assert.equal(c.total_engagement, 887 + 11 + 372 + 4 + 258);
-  assert.equal(c.coupons_applied, 35);
-  assert.equal(c.coupons_redeemed, 34);
+  assert.equal(c.coupons_applied, 6); // sample orders in its period (one before Live Date is left out)
+  assert.equal(c.coupons_redeemed, 4); // ORDER COMPLETED / ORDER FEEDBACK DONE only
   assert.equal(c.comment_added, "Yes");
   assert.equal(c.editor_status_history.at(-1).status, c.editor_status);
 });
@@ -111,7 +112,7 @@ test("POST /campaigns: POC = signed-in user, every status Pending with a matchin
   assert.equal(status, 201);
   assert.equal(body.poc, "Workspace Admin");
   assert.equal(body.agency_source, "Blue Jelly");
-  assert.equal(body.end_date, "2026-12-31");
+  assert.equal(body.coupon_end_date, ""); // never filled automatically
   assert.equal(body.total_cost, 1200);
   assert.ok(!("campaign_status" in body), "campaign_status was removed (Locked = approval Approved)");
   for (const [statusKey, historyKey] of [["approval_status", "approval_history"], ["editor_status", "editor_status_history"]]) {
@@ -131,7 +132,69 @@ test("POST /campaigns: validation errors", async () => {
   assert.equal((await api.post("/campaigns", { influencer_name: "X", male_audience_pct: 140 })).status, 400);
   assert.equal((await api.post("/campaigns", { influencer_name: "X", agency_source: "Nobody Media" })).status, 400);
   assert.equal((await api.post("/campaigns", { influencer_name: "X", category: "Beauty", services: "" })).status, 400);
-  assert.equal((await api.post("/campaigns", { influencer_name: "X", coupon_code: "NAINAXO100" })).status, 409);
+  // NAINAXO100 is used by campaign 1001 until 2026-02-04
+  assert.equal((await api.post("/campaigns", { influencer_name: "X", coupon_code: "NAINAXO100", live_date: "2026-01-20" })).status, 409);
+});
+
+test("a coupon code needs a Live Date (create and edit)", async () => {
+  const api = as("admin");
+  const noLiveDate = await api.post("/campaigns", { influencer_name: "Coupon Test", coupon_code: "CPNTEST1" });
+  assert.equal(noLiveDate.status, 400);
+  assert.equal(noLiveDate.body.error.message, "Live Date is required when a Coupon Code is entered.");
+
+  const created = await api.post("/campaigns", { influencer_name: "Coupon Test", coupon_code: "CPNTEST1", live_date: "2026-03-01" });
+  assert.equal(created.status, 201);
+  const id = created.body.id;
+  // Edit: clearing Live Date while the saved coupon stays → 400; clearing both → fine.
+  assert.equal((await api.patch(`/campaigns/${id}`, { live_date: "" })).status, 400);
+  assert.equal((await api.patch(`/campaigns/${id}`, { live_date: "", coupon_code: "" })).status, 200);
+  // Edit: adding a coupon to a campaign without Live Date → 400.
+  assert.equal((await api.patch(`/campaigns/${id}`, { coupon_code: "CPNTEST2" })).status, 400);
+  // Coupon End Date cannot be before Live Date.
+  assert.equal((await api.patch(`/campaigns/${id}`, { live_date: "2026-03-01", coupon_end_date: "2026-02-01" })).status, 400);
+});
+
+test("a coupon code can be reused once the earlier campaign's coupon has ended", async () => {
+  const api = as("admin");
+  const create = (live_date, coupon_code = "REUSE1") => api.post("/campaigns", { influencer_name: "Reuse Test", coupon_code, live_date });
+
+  const first = await create("2026-05-01"); // Coupon End Date blank = still running
+  assert.equal(first.status, 201);
+
+  let res = await create("2026-07-01");
+  assert.equal(res.status, 409);
+  assert.match(res.body.error.message, /still open on campaign/);
+
+  assert.equal((await api.patch(`/campaigns/${first.body.id}`, { coupon_end_date: "2026-06-30" })).status, 200);
+  res = await create("2026-06-15"); // inside the first campaign's period
+  assert.equal(res.status, 409);
+  assert.match(res.body.error.message, /until 2026-06-30/);
+
+  const second = await create("2026-07-01");
+  assert.equal(second.status, 201);
+  assert.equal((await create("2026-07-10", "reuse1")).status, 409); // capital/small letters ignored; second is open
+
+  // The earlier campaign cannot be reopened past the later one's Live Date.
+  res = await api.patch(`/campaigns/${first.body.id}`, { coupon_end_date: "" });
+  assert.equal(res.status, 409);
+  assert.match(res.body.error.message, /used again by campaign/);
+
+  // Sales are split by date: each campaign counts only its own period.
+  const now = new Date().toISOString();
+  // One row per order; applied = orders placed, redeemed = completed orders only.
+  const addOrder = server.db.raw.prepare(`INSERT INTO orders (coupon_code, order_date, order_status, created_at, modified_at)
+    VALUES ('REUSE1', ?, ?, ?, ?)`);
+  addOrder.run("2026-05-10", "ORDER COMPLETED", now, now);
+  addOrder.run("2026-05-11", "NEW ORDER", now, now);
+  addOrder.run("2026-07-05T11:30:00", "order feedback done", now, now);
+  addOrder.run("2026-07-06", "ORDER_COMPLETED", now, now);
+  addOrder.run("2026-07-07", "CANCELLED By Agent", now, now);
+  const campaigns = (await api.get("/campaigns")).body;
+  const byId = (id) => campaigns.find((c) => c.id === id);
+  assert.equal(byId(first.body.id).coupons_applied, 2);
+  assert.equal(byId(first.body.id).coupons_redeemed, 1);
+  assert.equal(byId(second.body.id).coupons_applied, 3);
+  assert.equal(byId(second.body.id).coupons_redeemed, 2);
 });
 
 test("PATCH /campaigns/:id edits fields but never workflow statuses", async () => {
@@ -182,7 +245,7 @@ test("activities follow the workflow rules and keep status = last history row", 
   assert.equal(res.status, 200);
   assert.equal(res.body.approval_status, "Live");
   assert.equal(res.body.live_date, "2026-12-01");
-  assert.equal(res.body.end_date, "2026-12-31"); // live_date + 30 days
+  assert.equal(res.body.coupon_end_date, ""); // going Live does not set a Coupon End Date
   assert.equal(res.body.video_link, "https://ig/x");
   assert.deepEqual(res.body.approval_history.map((e) => e.status), ["Pending", "Sent for approval", "Approved", "Live"]);
   // Live is final
@@ -250,7 +313,7 @@ test("editor Dropped: perf never starts and stays blocked", async () => {
 });
 
 test("migrate: perf_team_status allows NULL; untouched perf of campaigns whose editing is not Closed is cleared", () => {
-  const db = openDatabase(":memory:");
+  const db = openDatabase(":memory:").raw; // migrate works on the synchronous database
   const notNull = () => db.prepare("PRAGMA table_info(influencer_campaigns)").all().find((c) => c.name === "perf_team_status").notnull;
   const perfOf = (id) => db.prepare("SELECT perf_team_status AS s FROM influencer_campaigns WHERE id = ?").get(id).s;
   const historyOf = (id) => db.prepare("SELECT COUNT(*) AS n FROM perf_team_history WHERE campaign_id = ?").get(id).n;
@@ -291,7 +354,7 @@ test("migrate: perf_team_status allows NULL; untouched perf of campaigns whose e
 });
 
 test("migrate: drops the old campaign_status column; Approved + Live campaigns move to approval Live", () => {
-  const db = openDatabase(":memory:");
+  const db = openDatabase(":memory:").raw; // migrate works on the synchronous database
   db.exec("ALTER TABLE influencer_campaigns ADD COLUMN campaign_status TEXT NOT NULL DEFAULT 'Pending'");
   db.exec("UPDATE influencer_campaigns SET approval_status = 'Approved', campaign_status = 'Live' WHERE id = 1004");
   db.exec("UPDATE influencer_campaigns SET approval_status = 'Pending', campaign_status = 'Live' WHERE id = 1005");
@@ -408,12 +471,95 @@ test("categories & services: create, duplicates → 409, catalog shows active on
   assert.ok((await api.get("/services/all")).body.length >= catalog.length);
 });
 
-test("Meta Ads: rows carry campaign_id and campaign details", async () => {
-  const rows = (await as("admin").get("/meta-ads")).body;
-  assert.equal(rows.length, 2); // only campaigns whose ads are live (perf Live)
+test("Influencer Performance: Meta Ads rows carry campaign details; dates filter on the server", async () => {
+  const api = as("admin");
+  const rows = (await api.get("/influencer-performance/ads")).body;
+  // Campaigns 1001–1007: only the two whose ads are live (perf Live). Scenario campaigns (1008+) add more.
+  const sample = (list) => list.map((r) => r.campaign_id).filter((id) => id <= 1007);
+  assert.equal(sample(rows).length, 2);
   assert.equal(rows[0].campaign_id, 1001);
   assert.equal(rows[0].influencer_name, "Naina Pahwa");
   assert.equal(rows[0].inf_live_date, "2026-01-05");
+  assert.equal(rows[0].report_date, "2026-01-31");
+  assert.ok("profile_url" in rows[0] && "editor_output_url" in rows[0] && "category" in rows[0]);
+
+  assert.deepEqual(sample((await api.get("/influencer-performance/ads?year=2026&month=2")).body), [1003]);
+  assert.deepEqual(sample((await api.get("/influencer-performance/ads?report_month=2026-01")).body), [1001]);
+  assert.equal((await api.get("/influencer-performance/ads?month=13")).status, 400);
+  assert.equal((await api.get("/influencer-performance/ads?report_month=2026-1")).status, 400);
+});
+
+test("Influencer Performance: coupon report counts applied, redeemed and cancelled orders", async () => {
+  const api = as("admin");
+  const rows = (await api.get("/influencer-performance/coupons")).body;
+  // Only campaigns with a Live Date and a coupon code, newest Live Date first. Earlier tests add
+  // campaigns too, so check the sample ones: 1001, 1003, 1006 have both; 1002 has no Live Date.
+  assert.ok(rows.every((r) => r.live_date && r.coupon_code));
+  assert.deepEqual(rows.map((r) => r.campaign_id).filter((id) => id >= 1001 && id <= 1007), [1003, 1006, 1001]);
+  const naina = rows.find((r) => r.campaign_id === 1001);
+  assert.equal(naina.coupons_applied, 6); // the order before the Live Date is left out
+  assert.equal(naina.coupons_redeemed, 4);
+  assert.equal(naina.cancelled_orders, 1);
+  assert.equal(typeof naina.total_cost, "number");
+  // Live Date 2026-01-05; orders on days 1, 4 | 9 | 15, 22, 28 after it.
+  assert.deepEqual([naina.orders_0_7, naina.orders_8_14, naina.orders_15_30, naina.orders_31_plus], [2, 1, 3, 0]);
+  for (const r of rows) {
+    assert.equal(r.orders_0_7 + r.orders_8_14 + r.orders_15_30 + r.orders_31_plus, r.coupons_applied);
+  }
+
+  const january = (await api.get("/influencer-performance/coupons?year=2026&month=1")).body;
+  assert.ok(january.every((r) => r.live_date.startsWith("2026-01")));
+  assert.deepEqual(january.map((r) => r.campaign_id).filter((id) => id >= 1001 && id <= 1007), [1006, 1001]);
+  assert.equal((await api.get("/influencer-performance/coupons?year=1999")).status, 400);
+});
+
+test("Influencer Performance: orders are those in each campaign's coupon period", async () => {
+  const api = as("admin");
+  const rows = (await api.get("/influencer-performance/orders")).body;
+  const naina = rows.filter((r) => r.campaign_id === 1001);
+  assert.equal(naina.length, 6); // the 2025-12-28 order is before the Live Date
+  assert.ok(naina.every((r) => r.order_date >= "2026-01-05"));
+  assert.equal(naina.filter((r) => r.payment_source.toLowerCase() === "paylater").length, 1);
+  const first = naina[0];
+  for (const key of ["customer_name", "mobile", "order_id", "order_date", "booking_date", "category_name", "order_status",
+    "payment_source", "additional_comment", "action_type", "reason", "feedback", "coupon_code", "category", "region",
+    "city", "order_category"]) {
+    assert.ok(key in first, key);
+  }
+  // Sample orders carry their own city and category; category_name uses the order's category when it has one.
+  assert.ok(naina.every((r) => r.city && r.order_category && r.category_name === r.order_category));
+  // JANIKAA100 has one order without a category: order_category stays blank (the matrix shows "Others"),
+  // category_name falls back to the campaign's category.
+  const noCategory = rows.find((r) => r.order_id === "YM-260219-1005");
+  assert.equal(noCategory.order_category, "");
+  assert.ok(noCategory.category_name);
+  assert.equal(rows.find((r) => r.order_id === "YM-260226-1748").city, ""); // no city → the matrix's "No city" row
+
+  const february = (await api.get("/influencer-performance/orders?year=2026&month=2")).body;
+  assert.ok(february.length > 0 && february.every((r) => r.coupon_code === "JANIKAA100" || r.campaign_id > 1007));
+});
+
+test("Month / Year filters run on the server for /campaigns, /editing-go-live and /pipeline-summary", async () => {
+  const api = as("admin");
+  const iso = (await api.post("/campaigns", { influencer_name: "Date Filter ISO", date: "2025-03-15" })).body;
+  const named = (await api.post("/campaigns", { influencer_name: "Date Filter Named", date: "March 2024" })).body;
+  const ids = (res) => res.body.map((c) => c.id);
+
+  // Sample campaigns are all "Jan-2026".
+  const january = await api.get("/campaigns?years=2026&months=1");
+  assert.equal(january.status, 200);
+  assert.ok([1001, 1002, 1003].every((id) => ids(january).includes(id)));
+  assert.ok(!ids(january).includes(iso.id) && !ids(january).includes(named.id));
+
+  assert.deepEqual(ids(await api.get("/campaigns?years=2025")).filter((id) => id === iso.id), [iso.id]);
+  assert.ok(!ids(await api.get("/campaigns?years=2025")).includes(1001));
+  assert.ok(ids(await api.get("/campaigns?years=2024,2025&months=3")).includes(named.id)); // "March 2024" read as 2024-03
+  assert.ok(ids(await api.get("/editing-go-live?year=2025&month=3")).includes(iso.id));
+  assert.ok(ids(await api.get("/pipeline-summary?years=2024")).includes(named.id));
+  assert.ok((await api.get("/campaigns")).body.length >= 9); // no filter = all
+
+  assert.equal((await api.get("/campaigns?months=13")).status, 400);
+  assert.equal((await api.get("/campaigns?years=abc")).status, 400);
 });
 
 test("Pipeline Summary: one slim row per campaign; counts match /campaigns; since + sent back from histories", async () => {

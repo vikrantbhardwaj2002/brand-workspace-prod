@@ -9,3 +9,5 @@ d1-import.sql
 set-password.sql
 new-user.sql
 backup.sql
+backups/
+dummy-data.sql

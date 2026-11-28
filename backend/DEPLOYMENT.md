@@ -7,7 +7,7 @@ Commands are for macOS / Linux. Each command block is run on its own, in the fol
 
 | Part | Where it runs | Address |
 |---|---|---|
-| Frontend (`frontend/`) | GitHub Pages | `https://vikrantbhardwaj2002.github.io/<repo>/` |
+| Frontend (`frontend/`) | Cloudflare Pages, project `ym-brand` | `https://ym-brand.pages.dev` |
 | Backend API (`backend/`) | Cloudflare Workers | `https://brand-workspace-api.yesmadam-brand.workers.dev/api/v1` |
 | Database | Cloudflare D1, database `brand-workspace` | (only the API talks to it) |
 
@@ -18,6 +18,8 @@ Names used below (change them here if yours differ):
 - Worker: `brand-workspace-api` (in `backend/wrangler.toml`)
 - D1 database: `brand-workspace`
 - workers.dev subdomain: `yesmadam-brand`
+- Pages project (frontend): `ym-brand` (in `frontend/package.json`, script `deploy`)
+- API address used by the frontend: `frontend/.env.production`
 
 ---
 
@@ -26,7 +28,6 @@ Names used below (change them here if yours differ):
 ### 1.1 Requirements
 - Node.js 22.13 or newer: `node -v`
 - A free Cloudflare account: https://dash.cloudflare.com/sign-up
-- Push access to the GitHub repository (for GitHub Pages)
 
 ### 1.2 Install the tools
 
@@ -110,16 +111,25 @@ will use, set a new password (see 3.5), and switch off the ones nobody needs (se
 
 ### 1.6 Deploy the frontend
 
-1. Check the address path. GitHub Pages serves the site at `/<repository name>/`, and
-   `base` in `frontend/vite.config.js` must be the same. It is `/brand-workspace/` today; if the
-   repository is `brand-workspace-prod`, change it to `/brand-workspace-prod/`.
-2. Check `CORS_ORIGINS` in `backend/wrangler.toml` is `https://vikrantbhardwaj2002.github.io`
-   (the site's origin: no path, no trailing slash).
-3. Build against the live API and publish, in the repository root:
+The frontend is published to Cloudflare Pages with the same Cloudflare login as the backend.
+`frontend/.env.production` already holds the API address, so no settings are needed on the command line.
+
+1. Build and publish, in the repository root. The first time, Wrangler creates the Pages project
+   (answer **yes** if asked):
    ```bash
-   VITE_API_BASE_URL=https://brand-workspace-api.yesmadam-brand.workers.dev/api/v1 npm run deploy:server
+   npm run deploy
    ```
-4. In GitHub: **Settings → Pages**, source = branch `gh-pages`. Open the site and sign in.
+2. Note the address it prints at the end. It is `https://ym-brand.pages.dev`
+   unless that name was taken, in which case Cloudflare adds a few letters.
+3. If the address differs, put it in `CORS_ORIGINS` in `backend/wrangler.toml` (no path, no
+   trailing slash), then in `backend/`:
+   ```bash
+   npm run cf:deploy
+   ```
+4. Open the address and sign in.
+
+Each deploy also gets its own preview address (`https://<id>.ym-brand.pages.dev`).
+Sign-in does not work there, because only the main address is in `CORS_ORIGINS`.
 
 ---
 
@@ -139,17 +149,28 @@ In the repository root:
    npm run dev
    ```
    Open the address Vite prints and sign in with `admin@yesmadam.com` / `admin123` (local sample data).
-3. Commit and push the change to GitHub.
+3. Commit and push the change to GitHub (keeps the history; deploys are run by hand).
 
 ---
 
 ## Part 3 — Making changes
 
+### 3.0 Deploy everything with one command
+
+In the repository root:
+```bash
+npm run deploy:all
+```
+It checks the Cloudflare sign-in, backs up D1 to `backend/backups/backup-<date-time>.sql`, applies
+new migrations (answer **yes** if asked; nothing happens when there are none), deploys the API,
+checks `/health`, then builds and deploys the frontend. It stops at the first failing step.
+Safe to run even when only one side changed. The sections below do the same steps one by one.
+
 ### 3.1 Frontend only (screens, styles, texts)
 
 Files in `frontend/src/`. After Part 2, in the repository root:
 ```bash
-VITE_API_BASE_URL=https://brand-workspace-api.yesmadam-brand.workers.dev/api/v1 npm run deploy:server
+npm run deploy
 ```
 Live in a minute or two. Users may need to refresh the page.
 
@@ -277,7 +298,9 @@ npx wrangler rollback
 This puts the previous version live. It does not undo database migrations.
 
 ### 4.4 Roll back the frontend
-Check out the last good commit and deploy it again (3.1).
+Cloudflare dashboard → **Workers & Pages** → `ym-brand` → **Deployments** →
+on an earlier deployment, **⋯ → Rollback to this deployment**. Or check out the last good commit
+and deploy it again (3.1).
 
 ---
 
@@ -299,8 +322,8 @@ Check out the last good commit and deploy it again (3.1).
 | `curl: (35) … handshake failure` right after the first deploy | The new workers.dev certificate is not ready | Wait 5–30 minutes. If it persists, try another network (office VPNs can block it) |
 | `{"error":{"code":"SERVER_MISCONFIGURED"}}` | `JWT_SECRET` missing or under 32 characters | `npx wrangler secret put JWT_SECRET` |
 | Browser console: "blocked by CORS policy" | The site's address is not in `CORS_ORIGINS` | Fix `backend/wrangler.toml`, then `npm run cf:deploy` |
-| Sign-in page: "Cannot reach the server" | Frontend built without the right `VITE_API_BASE_URL`, or the API is down | Check `/api/v1/health`, then rebuild the frontend (3.1) |
-| Site loads blank / files 404 on GitHub Pages | `base` in `frontend/vite.config.js` does not match the repository name | See 1.6 step 1 |
+| Sign-in page: "Cannot reach the server" | Wrong API address in `frontend/.env.production`, or the API is down | Check `/api/v1/health`, then deploy the frontend again (3.1) |
+| Site loads blank / files 404 | `base` in `frontend/vite.config.js` is not `"/"` | Set it back to `"/"` and deploy again (3.1) |
 | "Too many wrong passwords" | 10 wrong passwords for that email within 15 minutes | Wait 15 minutes, or set a new password (3.5) |
 | Everyone signed out at once | `JWT_SECRET` changed | Expected: sign in again |
 | `FOREIGN KEY constraint failed` while loading data | Rows inserted before the rows they point to, or the database was not empty | Use `npm run cf:export-data` (it orders tables) on an empty database |

@@ -81,8 +81,8 @@ export function openDatabase() {
     const saved = await loadBytes();
     const raw = wrap(saved ? new SQL.Database(saved) : new SQL.Database());
     raw.exec("PRAGMA foreign_keys = ON");
+    migrate(raw); // databases made before backend/migrations/ existed (does nothing on a new one)
     applyMigrations(raw, MIGRATION_FILES);
-    migrate(raw); // databases made before backend/migrations/ existed
     const db = fromSqlite(raw);
     const { count } = raw.prepare("SELECT COUNT(*) AS count FROM users").get();
     if (count === 0) {

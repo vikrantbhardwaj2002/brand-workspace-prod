@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useAuth } from "../context/AuthContext";
-import { DEMO_LOGIN } from "../utils/auth";
+import { DEMO_LOGIN, isPerfOnly, PERF_ONLY_HOME } from "../utils/auth";
 import { BROWSER_MODE, resetLocalData } from "../utils/apiConfig";
 
 export default function Login({ onNavigate, redirectTo = "/" }) {
@@ -16,7 +16,7 @@ export default function Login({ onNavigate, redirectTo = "/" }) {
     setError("");
     setSubmitting(true);
     try {
-      await login({ email, password });
+      const signedIn = await login({ email, password });
       // Prefer the page the user originally tried to open, if any.
       let target = redirectTo || "/";
       try {
@@ -28,7 +28,8 @@ export default function Login({ onNavigate, redirectTo = "/" }) {
       } catch {
         // sessionStorage optional.
       }
-      onNavigate?.(target);
+      // Perf-team-only users have one page.
+      onNavigate?.(isPerfOnly(signedIn) ? PERF_ONLY_HOME : target);
     } catch (err) {
       setError(err?.message || "Unable to sign in. Please try again.");
     } finally {
@@ -107,9 +108,12 @@ export default function Login({ onNavigate, redirectTo = "/" }) {
             {submitting ? "Signing in…" : "Sign in"}
           </button>
 
-          <p className="mt-4 text-center text-xs text-slate-400">
-            Demo login — {DEMO_LOGIN.email} / {DEMO_LOGIN.password}
-          </p>
+          {/* Browser (demo) mode only: on the live site this would show the admin password to everyone. */}
+          {BROWSER_MODE && (
+            <p className="mt-4 text-center text-xs text-slate-400">
+              Demo login — {DEMO_LOGIN.email} / {DEMO_LOGIN.password}
+            </p>
+          )}
 
           {BROWSER_MODE && (
             <p className="mt-2 text-center text-xs text-slate-400">

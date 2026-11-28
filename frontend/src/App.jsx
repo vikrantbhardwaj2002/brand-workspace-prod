@@ -6,7 +6,7 @@ import Home from "./pages/Home";
 import AddInfluencerCampaign from "./pages/AddInfluencerCampaign";
 import EditingGoLive from "./pages/EditingGoLive";
 import PipelineSummary from "./pages/PipelineSummary";
-import MetaAdsPerformance from "./pages/MetaAdsPerformance";
+import InfluencerPerformance from "./pages/InfluencerPerformance";
 import BlankPage from "./pages/BlankPage";
 import AgencyDetails from "./pages/AgencyDetails";
 import CategoriesServices from "./pages/CategoriesServices";
@@ -14,6 +14,7 @@ import Login from "./pages/Login";
 import ProtectedRoute from "./components/ProtectedRoute";
 import Toaster from "./components/Toaster";
 import { useAuth } from "./context/AuthContext";
+import { isPerfOnly, PERF_ONLY_HOME } from "./utils/auth";
 
 const routeTitles = {
   "/": "Home",
@@ -21,17 +22,17 @@ const routeTitles = {
   "/add-influencer-campaign": "Add Campaign",
   "/pipeline-summary": "Pipeline Summary",
   "/editing-go-live": "Editing & Go-Live",
-  "/meta-ads-performance": "Meta Ads Performance",
+  "/influencer-performance": "Influencer Performance",
   "/agency-details": "Agency Details",
   "/categories-services": "Categories & Services",
   "/login": "Sign in",
 };
 
-// Vite sets BASE_URL to "/" in dev and "/brand-workspace/" in the production
-// build. Trailing slash removed so we can prefix/strip it cleanly.
+// Vite's BASE_URL ("base" in vite.config.js; "/" on Cloudflare Pages). Trailing slash removed so
+// we can prefix/strip it cleanly, and kept so the app still works if it is ever served under a path.
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 
-const LEGACY_PATHS = { "/edit-performance-details": "/editing-go-live" };
+const LEGACY_PATHS = { "/edit-performance-details": "/editing-go-live", "/meta-ads-performance": "/influencer-performance" };
 
 function normalisePath(path) {
   if (!path) return "/";
@@ -52,10 +53,20 @@ function readCollapsedPreference() {
 }
 
 export default function App() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const [pathname, setPathname] = useState(() => normalisePath(window.location.pathname));
   const [collapsed, setCollapsed] = useState(readCollapsedPreference);
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  // Perf-team-only users may open just Editing & Go-Live. Any other page (typed URL, bookmark,
+  // back button) is replaced with it, so Back does not bounce them in a loop.
+  const perfOnly = isAuthenticated && isPerfOnly(user);
+  const blockedForPerf = perfOnly && pathname !== "/login" && pathname !== PERF_ONLY_HOME;
+  useEffect(() => {
+    if (!blockedForPerf) return;
+    window.history.replaceState({}, "", BASE + PERF_ONLY_HOME);
+    setPathname(PERF_ONLY_HOME);
+  }, [blockedForPerf]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -96,18 +107,21 @@ export default function App() {
       } catch {
         redirect = "/";
       }
-      navigate(redirect);
+      navigate(perfOnly ? PERF_ONLY_HOME : redirect);
       return null;
     }
     return <Login onNavigate={navigate} redirectTo="/" />;
   }
+
+  // Render nothing for the moment before the redirect above runs, so other pages never load.
+  if (blockedForPerf) return null;
 
   let page = <BlankPage />;
   if (pathname === "/" || pathname === "/home") page = <Home />;
   else if (pathname === "/add-influencer-campaign") page = <AddInfluencerCampaign onNavigate={navigate} />;
   else if (pathname === "/pipeline-summary") page = <PipelineSummary />;
   else if (pathname === "/editing-go-live") page = <EditingGoLive />;
-  else if (pathname === "/meta-ads-performance") page = <MetaAdsPerformance />;
+  else if (pathname === "/influencer-performance") page = <InfluencerPerformance />;
   else if (pathname === "/agency-details") page = <AgencyDetails />;
   else if (pathname === "/categories-services") page = <CategoriesServices />;
 

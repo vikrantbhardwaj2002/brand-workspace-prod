@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createAgency, getAgencies, updateAgency } from "../utils/api";
 import { toastError, toastSuccess } from "../utils/toast";
+import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
+import { SortableTh, useTableSort } from "../components/SortableHeader";
 
 const EMPTY_FORM = { agency_name: "", poc: "", mobile_number: "" };
 const CURRENT_USER = "Demo User";
@@ -64,6 +66,10 @@ export default function AgencyDetails() {
         .some((value) => String(value ?? "").toLowerCase().includes(term))
     );
   }, [agencies, search]);
+  // Click a column name to sort; 10 rows a page (client side); back to page 1 when the search or sort changes.
+  const { sort, toggle, sortedRows } = useTableSort(filteredAgencies);
+  const pager = usePagination(sortedRows, (agency) => agency.id);
+  const scroll = useVisibleRows([pager.pageRows, loading]); // 5 rows in view, the other 5 scroll
 
   function openCreateDialog() {
     setEditingAgency(null);
@@ -165,22 +171,22 @@ export default function AgencyDetails() {
             <p className="mt-1 text-[10px] text-slate-400">Add an agency or change your search.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div ref={scroll.ref} style={scroll.style} className="overflow-x-auto">
             <table className="w-full min-w-[1100px] border-collapse whitespace-nowrap text-left text-[11px] [&_thead_th]:whitespace-normal [&_thead_th]:align-top [&_thead_th]:break-words">
               <thead>
-                <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-[0.045em] text-slate-500">
-                  <th className="px-4 py-3.5">Agency Name</th>
-                  <th className="px-4 py-3.5">POC</th>
-                  <th className="px-4 py-3.5">Mobile Number</th>
-                  <th className="px-4 py-3.5">Created At</th>
-                  <th className="px-4 py-3.5">Modified At</th>
-                  <th className="px-4 py-3.5">Created By</th>
-                  <th className="px-4 py-3.5">Modified By</th>
+                <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-[0.045em] text-slate-500 [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50">
+                  <SortableTh sortKey="agency_name" sort={sort} onToggle={toggle} className="px-4 py-3.5">Agency Name</SortableTh>
+                  <SortableTh sortKey="poc" sort={sort} onToggle={toggle} className="px-4 py-3.5">POC</SortableTh>
+                  <SortableTh sortKey="mobile_number" sort={sort} onToggle={toggle} className="px-4 py-3.5">Mobile Number</SortableTh>
+                  <SortableTh sortKey="created_at" sort={sort} onToggle={toggle} className="px-4 py-3.5">Created At</SortableTh>
+                  <SortableTh sortKey="modified_at" sort={sort} onToggle={toggle} className="px-4 py-3.5">Modified At</SortableTh>
+                  <SortableTh sortKey="created_by" sort={sort} onToggle={toggle} className="px-4 py-3.5">Created By</SortableTh>
+                  <SortableTh sortKey="modified_by" sort={sort} onToggle={toggle} className="px-4 py-3.5">Modified By</SortableTh>
                   <th className="px-4 py-3.5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredAgencies.map((agency) => (
+                {pager.pageRows.map((agency) => (
                   <tr key={agency.id} className="border-t border-slate-100 text-slate-600 transition hover:bg-slate-50/80">
                     <td className="px-4 py-3.5 font-bold text-slate-700">{agency.agency_name || "—"}</td>
                     <td className="px-4 py-3.5">{agency.poc || "—"}</td>
@@ -203,6 +209,7 @@ export default function AgencyDetails() {
             </table>
           </div>
         )}
+        <Pagination pager={pager} label="agencies" />
       </section>
 
       {dialogOpen && (

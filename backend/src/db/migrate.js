@@ -17,7 +17,12 @@ const ADDED_COLUMNS = [
 
 const columnsOf = (db, table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
 
+// Runs BEFORE the migration files (db/index.js, src/localApi/db.js): an old database is first brought
+// to the shape of 0001_initial.sql, so 0002_… and later files can rely on every column being there.
+// A new database has no tables yet, so there is nothing to fix.
 export function migrate(db) {
+  const hasCampaigns = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'influencer_campaigns'").all().length > 0;
+  if (!hasCampaigns) return;
   for (const [table, column, definition] of ADDED_COLUMNS) {
     if (!columnsOf(db, table).includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
@@ -68,6 +73,9 @@ function allowEmptyPerfStatus(db) {
 // already moved (Live / Rejected / Dropped) are left as they are; the UI shows them locked.
 // Safe to run on every start: once cleared, perf is NULL and nothing matches again.
 function clearUnstartedPerf(db) {
+  // Very old databases have no perf workflow yet: nothing to clear.
+  const hasPerfHistory = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'perf_team_history'").all().length > 0;
+  if (!hasPerfHistory || !columnsOf(db, "influencer_campaigns").includes("perf_team_status")) return;
   const untouched = `editor_status <> 'Closed' AND perf_team_status = 'Pending'
     AND NOT EXISTS (SELECT 1 FROM perf_team_history h WHERE h.campaign_id = influencer_campaigns.id AND h.status <> 'Pending')`;
   const ids = db.prepare(`SELECT id FROM influencer_campaigns WHERE ${untouched}`).all().map((r) => r.id);

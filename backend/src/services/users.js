@@ -10,17 +10,36 @@ const MAX_FAILED_LOGINS = 10;
 const LOCK_MINUTES = 15;
 const LOCK_MS = LOCK_MINUTES * 60 * 1000;
 
-export async function login(db, { email, password } = {}, config) {
-  const emailKey = String(email ?? "").trim().toLowerCase();
-  await refuseIfPaused(db, emailKey);
+// login_history rows older than this are deleted on the next sign-in.
+const HISTORY_DAYS = 90;
+const HISTORY_MS = HISTORY_DAYS * 24 * 60 * 60 * 1000;
 
+// client: { ipAddress, country, userAgent } of the request (routes.js → clientInfo).
+export async function login(db, { email, password } = {}, config, client = {}) {
+  const emailKey = String(email ?? "").trim().toLowerCase();
   const row = await db.get("SELECT id, name, email, password_hash, is_active FROM users WHERE email = ? COLLATE NOCASE", emailKey);
+  const log = (failureReason) => recordLogin(db, { userId: row?.id ?? null, email: emailKey, failureReason, client });
+
+  try {
+    await refuseIfPaused(db, emailKey);
+  } catch (error) {
+    await log("TOO_MANY_ATTEMPTS");
+    throw error;
+  }
+
   // Same message for "no such user", "wrong password" and "inactive" so emails cannot be probed.
-  if (!row || !row.is_active || !verifyPassword(password, row.password_hash)) {
+  // The exact reason is only saved in login_history, which the browser never sees.
+  const failureReason = !row ? "UNKNOWN_EMAIL"
+    : !row.is_active ? "INACTIVE_USER"
+    : !verifyPassword(password, row.password_hash) ? "WRONG_PASSWORD"
+    : null;
+  if (failureReason) {
     await recordFailedLogin(db, emailKey);
+    await log(failureReason);
     throw new HttpError(401, "INVALID_CREDENTIALS", "Invalid email or password.");
   }
   await db.run("DELETE FROM login_attempts WHERE email = ?", emailKey);
+  await log(null);
 
   // Rows saved before passwords were base64-encoded: store the encoded password now.
   if (needsReencoding(row.password_hash)) {
@@ -29,6 +48,19 @@ export async function login(db, { email, password } = {}, config) {
   const roles = (await db.all("SELECT role FROM user_roles WHERE user_id = ? ORDER BY role", row.id)).map((r) => r.role);
   const user = { id: row.id, name: row.name, email: row.email, roles };
   return { token: await issueToken(user, config), user };
+}
+
+// One login_history row per sign-in try (failureReason null = success), and old rows removed.
+// Text from the request is cut short so a client cannot fill the table with huge values.
+async function recordLogin(db, { userId, email, failureReason, client }) {
+  const now = Date.now();
+  const cut = (value, max) => (value ? String(value).slice(0, max) : null);
+  await db.run(`
+    INSERT INTO login_history (user_id, email, success, failure_reason, method, ip_address, country, user_agent, created_at)
+    VALUES (?, ?, ?, ?, 'password', ?, ?, ?, ?)`,
+  userId, cut(email, 254) ?? "", failureReason ? 0 : 1, failureReason,
+  cut(client.ipAddress, 45), cut(client.country, 2), cut(client.userAgent, 500), now);
+  await db.run("DELETE FROM login_history WHERE created_at < ?", now - HISTORY_MS);
 }
 
 async function refuseIfPaused(db, email) {

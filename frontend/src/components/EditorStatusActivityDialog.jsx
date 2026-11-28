@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { WORKFLOWS, currentStage, nextStages, addActivity, isWorkflowOpen, isFinalStage } from "../utils/workflows";
 import { toastError, toastSuccess } from "../utils/toast";
 import SendToField, { useSendTo } from "./SendToField";
+import { SortableTh, useTableSort } from "./SortableHeader";
 
 const displayDate = (value) => {
   if (!value) return "—";
@@ -67,6 +68,8 @@ export default function EditorStatusActivityDialog({
   const roles = user?.roles ?? user?.role ?? [];
   const userName = user?.name || "Workspace User";
   const history = campaign[config.historyKey] || [];
+  // Click a column name to sort the activity list (unsorted = as saved).
+  const historySort = useTableSort(history);
   const stage = currentStage(campaign, workflowKey);
 
   const isPerfTeam = workflowKey === "perf";
@@ -225,14 +228,14 @@ export default function EditorStatusActivityDialog({
               <table className="w-full min-w-[460px] border-collapse text-left text-[10.5px]">
                 <thead>
                   <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-wide text-slate-500">
-                    <th className="px-3 py-2.5">User</th>
-                    <th className="px-3 py-2.5">Comment</th>
-                    <th className="px-3 py-2.5">{config.statusLabel}</th>
+                    <SortableTh sortKey="user" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">User</SortableTh>
+                    <SortableTh sortKey="comment" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">Comment</SortableTh>
+                    <SortableTh sortKey="status" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">{config.statusLabel}</SortableTh>
                     {config.hasDate && (
-                      <th className="px-3 py-2.5">{config.dateLabel}</th>
+                      <SortableTh sortKey="per_live_date" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">{config.dateLabel}</SortableTh>
                     )}
-                    {hasSentTo && <th className="px-3 py-2.5">Sent to</th>}
-                    <th className="px-3 py-2.5">Created at</th>
+                    {hasSentTo && <SortableTh sortKey="sent_to" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">Sent to</SortableTh>}
+                    <SortableTh sortKey="created_at" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">Created at</SortableTh>
                   </tr>
                 </thead>
 
@@ -247,7 +250,7 @@ export default function EditorStatusActivityDialog({
                       </td>
                     </tr>
                   ) : (
-                    history.map((entry, i) => (
+                    historySort.sortedRows.map((entry, i) => (
                       <tr
                         className="border-t border-slate-100 align-top text-slate-600"
                         key={i}

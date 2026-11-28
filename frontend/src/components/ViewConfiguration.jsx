@@ -54,7 +54,7 @@ const FIELDS = [
   { id: "editor_output_url", label: "Editor output URL" },
   { id: "perf_team_status", label: "Perf team status" },
   { id: "per_live_date", label: "Per live date" },
-  { id: "end_date", label: "End date (live + 30 days)" },
+  { id: "coupon_end_date", label: "Coupon end date" },
 ];
 
 // Derived — do not edit these by hand; add fields in FIELDS above.

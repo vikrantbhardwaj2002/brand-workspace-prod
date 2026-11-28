@@ -1,13 +1,16 @@
 
 import { dateParts } from "../utils/dateParts";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getEditingGoLiveCampaigns,
   getCurrentUser,
   updateEditingGoLiveStatus,
 } from "../utils/api";
 import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
+import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
+import { SortableTh, useTableSort } from "../components/SortableHeader";
 import { STATUS_DIALOG_CONFIG, lockedLabel } from "../utils/workflows";
+import { SearchableSelect } from "../components/SearchableFilter";
 
 const MONTHS = [
   ["01", "January"], ["02", "February"], ["03", "March"], ["04", "April"],
@@ -32,6 +35,7 @@ const displayDate = (value) => {
       });
 };
 
+const CURRENT_YEAR = String(new Date().getFullYear());
 const yearOf = (campaign) => dateParts(campaign.date).year;
 const monthOf = (campaign) => dateParts(campaign.date).month;
 
@@ -97,7 +101,7 @@ export default function EditingGoLive() {
 
   const [categoryFilter, setCategoryFilter] = useState("");
   const [monthFilter, setMonthFilter] = useState("");
-  const [yearFilter, setYearFilter] = useState("");
+  const [yearFilter, setYearFilter] = useState(CURRENT_YEAR); // default: this year, all months
   const [nameFilter, setNameFilter] = useState("");
 
   // NEW: Editor Assigned To filter
@@ -111,28 +115,34 @@ export default function EditingGoLive() {
   const [statusDialog, setStatusDialog] = useState(null);
   const [currentUser, setCurrentUser] = useState(null);
 
+  // Month / Year are filtered on the server: changing them loads that period again.
+  // Every other filter runs in the browser on the loaded rows.
+  const latestLoad = useRef(0);
   const loadCampaigns = useCallback(async () => {
+    const requestId = ++latestLoad.current;
     setLoading(true);
     setError("");
 
     try {
       const [rows, me] = await Promise.all([
-        getEditingGoLiveCampaigns(),
+        getEditingGoLiveCampaigns({ year: yearFilter, month: monthFilter }),
         getCurrentUser(),
       ]);
+      if (requestId !== latestLoad.current) return; // an older period answered late
 
       setCampaigns(rows.map(ensureHistories));
       setCurrentUser(me);
     } catch (loadError) {
+      if (requestId !== latestLoad.current) return;
       setError(
         loadError instanceof Error
           ? loadError.message
           : "Campaign records could not be loaded."
       );
     } finally {
-      setLoading(false);
+      if (requestId === latestLoad.current) setLoading(false);
     }
-  }, []);
+  }, [yearFilter, monthFilter]);
 
   useEffect(() => {
     loadCampaigns();
@@ -145,11 +155,12 @@ export default function EditingGoLive() {
     [campaigns]
   );
 
+  // Last 5 years (+ the picked one): the loaded rows only hold the picked period, so they cannot list the years.
   const yearOptions = useMemo(
     () =>
-      [...new Set(campaigns.map(yearOf).filter(Boolean))]
+      [...new Set([...Array.from({ length: 5 }, (_, i) => String(Number(CURRENT_YEAR) - i)), yearFilter].filter(Boolean))]
         .sort((a, b) => b.localeCompare(a)),
-    [campaigns]
+    [yearFilter]
   );
 
   // NEW: Automatically get unique editor names
@@ -226,11 +237,23 @@ export default function EditingGoLive() {
     return { completed, pending };
   }, [filteredCampaigns]);
 
+  // 10 rows a page (client side); back to page 1 when the filters change.
+  // Click a column name to sort; sorted before paging. Perf columns sort by what the cell shows.
+  const { sort, toggle, sortedRows } = useTableSort(filteredCampaigns, ({ campaign }, key) => {
+    const perfLocked = lockedLabel(campaign, "perf");
+    if (key === "perf_team_status") return perfLocked || campaign.perf_team_status;
+    if (key === "per_live_date") return perfLocked ? "" : campaign.per_live_date;
+    if (key === "id" || key === "ad_rights_days") return campaign[key] === "" || campaign[key] == null ? null : Number(campaign[key]);
+    return campaign[key];
+  });
+  const pager = usePagination(sortedRows, (entry) => entry.id);
+  const scroll = useVisibleRows([pager.pageRows, loading]); // 5 rows in view, the other 5 scroll
+
   // NEW: Include editor filter in active filter check
   const hasActiveFilters = Boolean(
     categoryFilter ||
     monthFilter ||
-    yearFilter ||
+    yearFilter !== CURRENT_YEAR || // this year is the default, not an extra filter
     nameFilter.trim() ||
     editorFilter
   );
@@ -249,7 +272,7 @@ export default function EditingGoLive() {
   function resetFilters() {
     setCategoryFilter("");
     setMonthFilter("");
-    setYearFilter("");
+    setYearFilter(CURRENT_YEAR);
     setNameFilter("");
 
     // NEW: Reset editor filter
@@ -338,86 +361,17 @@ export default function EditingGoLive() {
 
         <div className="grid grid-cols-2 gap-3 p-4 sm:px-5 lg:grid-cols-4">
 
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-bold text-slate-600">
-              Category
-            </span>
+          <SearchableSelect label="Category" value={categoryFilter} onChange={setCategoryFilter} allLabel="All categories"
+            options={categoryOptions} triggerClass={selectClass} />
 
-            <select
-              className={selectClass}
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-            >
-              <option value="">All categories</option>
+          <SearchableSelect label="Editor Assigned To" value={editorFilter} onChange={setEditorFilter} allLabel="All Editors"
+            options={editorOptions} triggerClass={selectClass} />
 
-              {categoryOptions.map((category) => (
-                <option key={category} value={category}>
-                  {category}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SearchableSelect label="Month" value={monthFilter} onChange={setMonthFilter} allLabel="All months"
+            options={MONTHS} triggerClass={selectClass} />
 
-          {/* NEW: Editor Assigned To filter */}
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-bold text-slate-600">
-              Editor Assigned To
-            </span>
-
-            <select
-              className={selectClass}
-              value={editorFilter}
-              onChange={(e) => setEditorFilter(e.target.value)}
-            >
-              <option value="">All Editors</option>
-
-              {editorOptions.map((editor) => (
-                <option key={editor} value={editor}>
-                  {editor}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-bold text-slate-600">
-              Month
-            </span>
-
-            <select
-              className={selectClass}
-              value={monthFilter}
-              onChange={(e) => setMonthFilter(e.target.value)}
-            >
-              <option value="">All months</option>
-
-              {MONTHS.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-bold text-slate-600">
-              Year
-            </span>
-
-            <select
-              className={selectClass}
-              value={yearFilter}
-              onChange={(e) => setYearFilter(e.target.value)}
-            >
-              <option value="">All years</option>
-
-              {yearOptions.map((year) => (
-                <option key={year} value={year}>
-                  {year}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SearchableSelect label="Year" value={yearFilter} onChange={setYearFilter} allLabel="All years"
+            options={yearOptions} triggerClass={selectClass} />
 
           <label className="flex flex-col gap-1.5">
             <span className="text-[10px] font-bold text-slate-600">
@@ -488,27 +442,27 @@ export default function EditingGoLive() {
             No campaigns match the selected filters.
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div ref={scroll.ref} style={scroll.style} className="overflow-x-auto">
             <table className="w-max min-w-full border-collapse whitespace-nowrap text-center text-[11px] [&_thead_th]:whitespace-normal [&_thead_th]:align-middle [&_thead_th]:break-normal [&_thead_th]:min-w-[96px] [&_thead_th]:leading-[1.35]">
               <thead>
-                <tr className="bg-[#efebfa] text-[9.5px] font-semibold uppercase tracking-[0.04em] text-[#374151]">
-                  <th className="px-4 py-2.5">Campaign ID</th>
-                  <th className="px-4 py-2.5">Influencer Name</th>
-                  <th className="px-4 py-2.5">Editor Assigned To</th>
-                  <th className="px-4 py-2.5">Editor Assigned To Remarks</th>
-                  <th className="px-4 py-2.5">Editor Assigned Date</th>
-                  <th className="px-4 py-2.5">Category</th>
-                  <th className="px-4 py-2.5">Content Type</th>
-                  <th className="px-4 py-2.5">Editor Status</th>
-                  <th className="px-4 py-2.5">Editor Output</th>
-                  <th className="px-4 py-2.5">Perf Team Status</th>
-                  <th className="px-4 py-2.5">Per Live Date</th>
-                  <th className="px-4 py-2.5">Ad Rights Days</th>
+                <tr className="bg-[#efebfa] text-[9.5px] font-semibold uppercase tracking-[0.04em] text-[#374151] [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-[#efebfa]">
+                  <SortableTh sortKey="id" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Campaign ID</SortableTh>
+                  <SortableTh sortKey="influencer_name" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Influencer Name</SortableTh>
+                  <SortableTh sortKey="editor_assigned_to" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Editor Assigned To</SortableTh>
+                  <SortableTh sortKey="editor_assigned_to_remarks" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Editor Assigned To Remarks</SortableTh>
+                  <SortableTh sortKey="editor_assigned_date" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Editor Assigned Date</SortableTh>
+                  <SortableTh sortKey="category" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Category</SortableTh>
+                  <SortableTh sortKey="content_type" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Content Type</SortableTh>
+                  <SortableTh sortKey="editor_status" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Editor Status</SortableTh>
+                  <SortableTh sortKey="editor_output_url" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Editor Output</SortableTh>
+                  <SortableTh sortKey="perf_team_status" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Perf Team Status</SortableTh>
+                  <SortableTh sortKey="per_live_date" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Per Live Date</SortableTh>
+                  <SortableTh sortKey="ad_rights_days" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Ad Rights Days</SortableTh>
                 </tr>
               </thead>
 
               <tbody className="text-center">
-                {filteredCampaigns.map(({ campaign, id }) => {
+                {pager.pageRows.map(({ campaign, id }) => {
                   // "Waiting for editing" / "Not applicable" until editor status is Closed; "" once perf is open
                   const perfLocked = lockedLabel(campaign, "perf");
                   return (
@@ -604,6 +558,7 @@ export default function EditingGoLive() {
             </table>
           </div>
         )}
+        {!loading && <Pagination pager={pager} label="campaigns" />}
       </section>
 
       {/* Status Activity Dialog */}

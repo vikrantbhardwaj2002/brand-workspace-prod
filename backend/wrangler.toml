@@ -5,7 +5,8 @@ compatibility_date = "2026-06-01"
 
 # Settings that are not secret. JWT_SECRET is set with `npx wrangler secret put JWT_SECRET`, never here.
 [vars]
-CORS_ORIGINS = "https://vikrantbhardwaj2002.github.io"
+# The frontend's address on Cloudflare Pages (no path, no trailing slash). Comma separated for more than one.
+CORS_ORIGINS = "https://ym-brand.pages.dev"
 TOKEN_TTL_SECONDS = "86400"
 
 [[d1_databases]]

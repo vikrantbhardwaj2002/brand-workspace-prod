@@ -59,6 +59,16 @@ const post = (path, body) => request("POST", path, body ?? {});
 const patch = (path, body) => request("PATCH", path, body ?? {});
 const id = (value) => encodeURIComponent(value);
 
+// Query string for the date filters (the only filters the server applies). Empty / missing = all;
+// lists are sent comma separated: { years: [2025, 2026], months: [1, 3] } → ?years=2025,2026&months=1,3
+const queryString = (params = {}) => {
+  const entries = Object.entries(params)
+    .map(([key, value]) => [key, Array.isArray(value) ? value.join(",") : value])
+    .filter(([, value]) => value !== "" && value != null);
+  const search = new URLSearchParams(entries);
+  return search.toString() ? `?${search}` : "";
+};
+
 /* ── LOGIN (all pages) — POST /auth/login lives in utils/auth.js ─────────────── */
 
 // The signed-in user comes from the JWT (no request needed).
@@ -68,7 +78,7 @@ export async function getCurrentUser() {
 
 /* ── HOME ─────────────────────────────────────────────────────────────────────── */
 
-export const getCampaigns = () => get("/campaigns");
+export const getCampaigns = ({ years, months } = {}) => get(`/campaigns${queryString({ years, months })}`);
 // Edit Campaign dialog. Workflow statuses in the body are ignored by the server.
 export const updateCampaign = (campaignId, updates) => patch(`/campaigns/${id(campaignId)}`, updates);
 // Approval / editor / perf dialogs.
@@ -84,21 +94,30 @@ export { getViews, saveViews } from "./savedViews.js"; // frontend-only config, 
 
 /* ── EDITING & GO-LIVE ───────────────────────────────────────────────────────── */
 
-export const getEditingGoLiveCampaigns = () => get("/editing-go-live");
+export const getEditingGoLiveCampaigns = ({ year, month } = {}) => get(`/editing-go-live${queryString({ year, month })}`);
 export const updateEditingGoLiveStatus = (campaignId, workflow, activity) =>
   post(`/editing-go-live/${id(campaignId)}/activities`, { workflow, ...activity });
 
 /* ── PIPELINE SUMMARY ────────────────────────────────────────────────────────── */
 
 // One slim row per campaign (statuses, since dates, times sent back, amount); the page totals them.
-export const getPipelineSummary = () => get("/pipeline-summary");
+export const getPipelineSummary = ({ years, months } = {}) => get(`/pipeline-summary${queryString({ years, months })}`);
 // One campaign's statuses + histories for the approval / editor / perf dialogs.
 // Activities from those dialogs use addCampaignActivity / updateCampaign (Home).
 export const getPipelineCampaign = (campaignId) => get(`/pipeline-summary/${id(campaignId)}`);
 
-/* ── META ADS PERFORMANCE ────────────────────────────────────────────────────── */
+/* ── INFLUENCER PERFORMANCE ───────────────────────────────────────────────────── */
 
-export const getMetaAdsPerformance = () => get("/meta-ads");
+export const getCouponReport = ({ year, month }) => get(`/influencer-performance/coupons${queryString({ year, month })}`);
+export const getAdsReport = ({ year, month, report_month }) =>
+  get(`/influencer-performance/ads${queryString({ year, month, report_month })}`);
+export const getOrdersReport = ({ year, month }) => get(`/influencer-performance/orders${queryString({ year, month })}`);
+// Coupon Insights (lifetime; the page filters do not apply).
+export const getCouponTrend = ({ date_by }) => get(`/influencer-performance/coupon-trend${queryString({ date_by })}`);
+export const getTopCampaigns = ({ rank_by }) => get(`/influencer-performance/top-campaigns${queryString({ rank_by })}`);
+export const getIssueMonthReport = ({ metric }) => get(`/influencer-performance/issue-month${queryString({ metric })}`);
+export const getRedeemMonthReport = ({ metric, date_by }) =>
+  get(`/influencer-performance/redeem-month${queryString({ metric, date_by })}`);
 
 /* ── ADD CAMPAIGN ────────────────────────────────────────────────────────────── */
 

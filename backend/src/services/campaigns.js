@@ -11,8 +11,7 @@ import {
 import { badRequest, conflict, forbidden, notFound } from "../http.js";
 import { nowIso } from "../db/database.js";
 import { agencyIdByName, serviceIdByNames, userIdByName } from "./lookups.js";
-
-export const CAMPAIGN_DURATION_DAYS = 30; // end_date = live_date + 30 days
+import { campaignDateFilter } from "./dateFilter.js";
 
 // Workflow key (as used by the UI) → history table, the extra columns each step carries,
 // and whether the table has a sent_to column ("Send to" person, see workflows.js `fields: ["sent_to"]`).
@@ -23,6 +22,17 @@ const HISTORY = {
 };
 
 /* ── Reading ──────────────────────────────────────────────────────────────── */
+
+// Orders (one row per order) that belong to campaign c: same code (capital/small letters
+// ignored), ordered on or after its Live Date and, if it has one, on or before its Coupon End Date.
+// A code can be used again by a later campaign, so orders are split by order date, not by code alone.
+export const ORDERS_OF_CAMPAIGN = `o.coupon_code = c.coupon_code COLLATE NOCASE
+           AND substr(o.order_date, 1, 10) >= c.live_date
+           AND (c.coupon_end_date IS NULL OR substr(o.order_date, 1, 10) <= c.coupon_end_date)`;
+
+// An order counts as a redeemed coupon once it is completed. The totals below use SUM (not
+// COUNT) so a campaign with no orders shows blank, as before, rather than 0.
+export const REDEEMED_ORDER = `UPPER(TRIM(o.order_status)) IN ('ORDER COMPLETED', 'ORDER_COMPLETED', 'ORDER FEEDBACK DONE')`;
 
 const SELECT_CAMPAIGNS = `
   SELECT c.*,
@@ -35,8 +45,8 @@ const SELECT_CAMPAIGNS = `
          mu.name          AS modified_by_name,
          ast.name         AS approval_sent_to_name,
          est.name         AS editor_approval_sent_to_name,
-         cs.applied       AS coupons_applied,
-         cs.orders        AS coupons_redeemed
+         (SELECT SUM(1) FROM orders o WHERE ${ORDERS_OF_CAMPAIGN}) AS coupons_applied,
+         (SELECT SUM(CASE WHEN ${REDEEMED_ORDER} THEN 1 ELSE 0 END) FROM orders o WHERE ${ORDERS_OF_CAMPAIGN}) AS coupons_redeemed
   FROM influencer_campaigns c
   LEFT JOIN services   s   ON s.id   = c.service_id
   LEFT JOIN categories cat ON cat.id = s.category_id
@@ -46,9 +56,7 @@ const SELECT_CAMPAIGNS = `
   LEFT JOIN users      cu  ON cu.id  = c.created_by
   LEFT JOIN users      mu  ON mu.id  = c.modified_by
   LEFT JOIN users      ast ON ast.id = c.approval_sent_to
-  LEFT JOIN users      est ON est.id = c.editor_approval_sent_to
-  LEFT JOIN (SELECT coupon_code, SUM(coupon_applied) AS applied, SUM(num_of_orders) AS orders
-             FROM coupon_sales GROUP BY coupon_code) cs ON cs.coupon_code = c.coupon_code`;
+  LEFT JOIN users      est ON est.id = c.editor_approval_sent_to`;
 
 async function loadHistories(db, campaignId) {
   const where = campaignId === undefined ? "" : "WHERE h.campaign_id = ?";
@@ -103,7 +111,7 @@ function toApi(row, histories = {}) {
     cohort: row.cohort,
     video_link: row.video_link,
     live_date: text(row.live_date),
-    end_date: text(row.end_date),
+    coupon_end_date: text(row.coupon_end_date),
     per_live_date: text(row.per_live_date),
     coupon_code: text(row.coupon_code),
     comment_added: row.comment_added === 1 ? "Yes" : row.comment_added === 0 ? "No" : "",
@@ -145,9 +153,11 @@ function toApi(row, histories = {}) {
   };
 }
 
-export async function listCampaigns(db) {
+// `query` (optional URLSearchParams): Month / Year filter on the campaign's date — see dateFilter.js.
+export async function listCampaigns(db, query) {
+  const dates = campaignDateFilter(query);
   const histories = await loadHistories(db);
-  return (await db.all(`${SELECT_CAMPAIGNS} ORDER BY c.id`)).map((row) => toApi(row, histories[row.id]));
+  return (await db.all(`${SELECT_CAMPAIGNS} WHERE 1 = 1${dates.sql} ORDER BY c.id`, ...dates.args)).map((row) => toApi(row, histories[row.id]));
 }
 
 export async function getCampaign(db, id) {
@@ -163,7 +173,7 @@ export async function getCampaign(db, id) {
 const TEXT_FIELDS = ["date", "platform", "influencer_name", "profile_url", "social_handle", "mobile", "gender", "language",
   "city", "region", "niche", "influencer_tier", "content_type", "cohort", "video_link", "ad_code",
   "editor_assigned_to_remarks", "remarks"];
-const DATE_FIELDS = ["live_date", "editor_assigned_date"];
+const DATE_FIELDS = ["live_date", "coupon_end_date", "editor_assigned_date"];
 const INT_FIELDS = ["follower_count", "ad_rights_days", "views", "likes", "comments", "shares", "reposts", "saves"];
 const MONEY_FIELDS = ["influencer_fee", "agency_fee", "other_cost"];
 const PCT_FIELDS = ["male_audience_pct", "female_audience_pct"];
@@ -217,7 +227,6 @@ async function columnsFromInput(db, input) {
   for (const key of PCT_FIELDS) if (has(input, key)) cols[key] = toNumber(key, input[key], { max: 100 });
 
   if (has(input, "influencer_name") && !cols.influencer_name) throw badRequest("Influencer Name is required.");
-  if (has(input, "live_date")) cols.end_date = cols.live_date ? addDays(cols.live_date, CAMPAIGN_DURATION_DAYS) : null;
   if (has(input, "comment_added")) {
     const v = String(input.comment_added ?? "").trim();
     if (v && v !== "Yes" && v !== "No") throw badRequest('Comment Added must be "Yes" or "No".');
@@ -230,11 +239,46 @@ async function columnsFromInput(db, input) {
   return cols;
 }
 
-async function assertCouponFree(db, couponCode, campaignId = null) {
-  if (!couponCode) return;
-  const taken = await db.get("SELECT id FROM influencer_campaigns WHERE coupon_code = ? AND id IS NOT ?", couponCode, campaignId);
-  if (taken) throw conflict(`Coupon code "${couponCode}" is already used by campaign ${taken.id}.`);
+/* ── Coupon rules ────────────────────────────────────────────────────────── */
+
+// A coupon code runs from the campaign's Live Date until its Coupon End Date (blank = still running).
+// The same code can be used again, but by only one campaign at a time:
+//   • Coupon End Date cannot be before Live Date                                   → 400
+//   • a coupon code needs a Live Date                                              → 400
+//   • an earlier campaign with the same code must have ended before this Live Date
+//     (its Coupon End Date filled in, and before this Live Date)                   → 409
+//   • a later campaign with the same code must start after this one ends
+//     (so this one needs a Coupon End Date before that later Live Date)            → 409
+// Codes are compared ignoring capital/small letters; the campaign being edited is skipped.
+// `values` = the campaign's coupon_code, live_date and coupon_end_date after this save.
+async function assertCouponRules(db, campaignId, values) {
+  const { coupon_code: code, live_date: liveDate, coupon_end_date: endDate } = values;
+  if (endDate && liveDate && endDate < liveDate) throw badRequest("Coupon End Date cannot be before Live Date.");
+  if (!code) return;
+  if (!liveDate) throw badRequest("Live Date is required when a Coupon Code is entered.");
+
+  const others = await db.all(`SELECT id, influencer_name, live_date, coupon_end_date FROM influencer_campaigns
+    WHERE coupon_code = ? COLLATE NOCASE AND id IS NOT ? ORDER BY live_date, id`, code, campaignId);
+  for (const other of others) {
+    const who = `campaign ${other.id} (${other.influencer_name})`;
+    const startsLater = Boolean(other.live_date) && other.live_date > liveDate;
+    if (!startsLater) {
+      if (!other.coupon_end_date) {
+        throw conflict(`Coupon ${code} is still open on ${who}. Enter its Coupon End Date first.`);
+      }
+      if (liveDate <= other.coupon_end_date) {
+        throw conflict(`Coupon ${code} is used by ${who} until ${other.coupon_end_date}. Use a Live Date after that date.`);
+      }
+    } else if (!endDate || endDate >= other.live_date) {
+      throw conflict(`Coupon ${code} is used again by ${who} from ${other.live_date}. Set this campaign's Coupon End Date before that date.`);
+    }
+  }
 }
+
+// The coupon fields after an edit: the edited value where given, otherwise the saved one.
+const couponValuesAfter = (current, cols) => Object.fromEntries(["coupon_code", "live_date", "coupon_end_date"]
+  .map((key) => [key, (has(cols, key) ? cols[key] : current[key]) || null]));
+const touchesCoupon = (cols) => ["coupon_code", "live_date", "coupon_end_date"].some((key) => has(cols, key));
 
 /* ── Create ──────────────────────────────────────────────────────────────── */
 
@@ -243,12 +287,12 @@ async function assertCouponFree(db, couponCode, campaignId = null) {
 //   • approval and editor each get their first "Pending" history row, and the campaign's
 //     approval_status / editor_status are set to match. Perf team gets NOTHING yet:
 //     perf_team_status stays NULL with no history until editor status is Closed (see below).
-//   • end_date = live_date + 30 days; audit fields = now / signed-in user
+//   • coupon rules (see assertCouponRules); audit fields = now / signed-in user
 //   • the campaign and its first history rows are written in one batch (all or nothing)
 export async function createCampaign(db, input, me) {
   if (!String(input.influencer_name ?? "").trim()) throw badRequest("Influencer Name is required.");
   const cols = await columnsFromInput(db, input);
-  await assertCouponFree(db, cols.coupon_code);
+  await assertCouponRules(db, null, couponValuesAfter({}, cols));
   const now = nowIso();
 
   const record = {
@@ -277,9 +321,9 @@ export async function createCampaign(db, input, me) {
 // Workflow statuses can NOT be changed here; they change only through activities (below),
 // which also write the history row.
 export async function updateCampaign(db, id, input, me) {
-  await getCampaign(db, id); // 404 if missing
+  const current = await getCampaign(db, id); // 404 if missing
   const cols = await columnsFromInput(db, input);
-  if (has(cols, "coupon_code")) await assertCouponFree(db, cols.coupon_code, id);
+  if (touchesCoupon(cols)) await assertCouponRules(db, id, couponValuesAfter(current, cols));
   const record = { ...cols, modified_at: nowIso(), modified_by: me.id };
   await db.run(`UPDATE influencer_campaigns SET ${assignments(record)} WHERE id = ?`, ...Object.values(record), id);
   return getCampaign(db, id);
@@ -294,7 +338,7 @@ export async function updateCampaign(db, id, input, me) {
 //   3. stages with `fields: ["sent_to"]` in workflows.js ("Sent for approval"): sent_to (a user id) is required
 //      and that user must be active and have one of the stage's roles                   → else 400
 //      other stage `fields` (approval "Live": live_date + video_link) are required
-//      and valid; they are saved on the campaign (end_date too) in the same batch        → else 400
+//      and valid; they are saved on the campaign in the same batch (coupon rules apply)  → else 400/409
 //   4. in ONE batch (all or nothing): insert the history row (who = signed-in user, sent_to) and set
 //      the campaign's status column (+ its *_sent_to column, + editor_output_url / per_live_date /
 //      ads_name for those workflows)
@@ -323,8 +367,9 @@ export async function addCampaignActivity(db, id, input, me, { allowedWorkflows 
     throw badRequest(error.message);
   }
   // Stage fields are saved on the campaign with the step; same rules as Edit Campaign
-  // (live_date must be YYYY-MM-DD and sets end_date = live_date + 30 days).
+  // (live_date must be YYYY-MM-DD, and the coupon rules are checked again with the new Live Date).
   const stageCols = requiredFields.length ? await columnsFromInput(db, requiredValues) : {};
+  if (touchesCoupon(stageCols)) await assertCouponRules(db, id, couponValuesAfter(campaign, stageCols));
 
   const extras = {};
   for (const col of HISTORY[key].extras) {
