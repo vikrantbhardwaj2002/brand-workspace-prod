@@ -5,3 +5,15 @@ dist
 .env.*
 !.env.example
 !.env.production
+
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# System files
+.DS_Store
