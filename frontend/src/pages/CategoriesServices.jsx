@@ -215,7 +215,7 @@ export default function CategoriesServices() {
                         <td className="px-4 py-3.5 font-bold text-slate-700">{service.service_name}</td>
                         <td className="px-4 py-3.5">{service.category}</td>
                         <td className="px-4 py-3.5">
-                          <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${service.is_active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
+                          <span className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[9px] font-bold ${service.is_active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
                             {service.is_active ? "Active" : "Inactive"}
                           </span>
                         </td>

@@ -184,7 +184,7 @@ Live within seconds. If it goes wrong, see 4.3 (roll back).
 
 ### 3.3 Workflow rules (stages, who may move a campaign where)
 
-They live in `frontend/src/utils/workflows.js`, which the frontend **and** the backend both use.
+They live in `shared/workflows.js`, which the frontend **and** the backend both use.
 Deploy **both**: 3.2 first (the server enforces the rules), then 3.1.
 
 ### 3.4 Database changes (new table, new column)

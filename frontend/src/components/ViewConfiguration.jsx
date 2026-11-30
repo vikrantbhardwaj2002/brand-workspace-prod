@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { downloadCsv } from "../utils/csv";
 
 /* ------------------------------------------------------------------ *
  *  Column catalogue (fixed + optional)                               *
@@ -47,13 +48,13 @@ const FIELDS = [
   { id: "influencer_tier", label: "Influencer tier" },
   { id: "agency_source", label: "Agency source" },
   { id: "ad_rights_days", label: "Ad rights (days)", numeric: true },
-  { id: "editor_assigned_to", label: "Ad video editors" },
-  { id: "editor_assigned_date", label: "Ad video assigned date" },
-  { id: "editor_assigned_to_remarks", label: "Ad video notes" },
-  { id: "editor_status", label: "Ad videos ready" },
-  { id: "editor_output_url", label: "Ad video links" },
-  { id: "perf_team_status", label: "Ad videos live" },
-  { id: "per_live_date", label: "First ad live date" },
+  { id: "ad_video_editors", label: "Ad video editors" },
+  { id: "ad_video_assigned_date", label: "Ad video assigned date" },
+  { id: "ad_video_notes", label: "Ad video notes" },
+  { id: "ad_videos_ready", label: "Ad videos ready" },
+  { id: "ad_video_links", label: "Ad video links" },
+  { id: "ad_videos_live", label: "Ad videos live" },
+  { id: "first_ad_live_date", label: "First ad live date" },
   { id: "coupon_end_date", label: "Coupon end date" },
 ];
 
@@ -232,7 +233,7 @@ const getViewEntries = (view) => {
   return entries;
 };
 
-// Same rule as editor_status / perf_team_status: the status FIELD is the source of truth;
+// The status FIELD is the source of truth;
 // approval_history is only the audit log (both are written together by addActivity).
 const currentApproval = (c) => c?.approval_status || "";
 
@@ -654,7 +655,6 @@ export default function ViewConfiguration() {
     const columns = [...fixedColumnIds, ...entries.map((x) => x.id)];
     const labels = [...fixedColumnCatalog, ...baseColumnCatalog, ...entries.filter((x) => x.kind === "metric").map((m) => ({ id: m.id, label: m.label }))];
 
-    const csvCell = (value) => '"' + String(value ?? "").replace(/"/g, '""') + '"';
     const rawViewValue = (id, c) => {
       if (id === "influencer_name") return c.influencer_name || "";
       if (id === "live_date") return c.live_date || "";
@@ -666,19 +666,8 @@ export default function ViewConfiguration() {
     };
 
     const header = columns.map((id) => labels.find((c) => c.id === id)?.label || id);
-    const lines = [header.map(csvCell).join(",")];
-    filtered.forEach((c) => lines.push(columns.map((id) => csvCell(rawViewValue(id, c))).join(",")));
-
-    const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
     const safe = (activeView.name || "view").replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "") || "view";
-    a.download = `${safe}_campaigns_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadCsv(`${safe}_campaigns_${new Date().toISOString().slice(0, 10)}.csv`, header, filtered.map((c) => columns.map((id) => rawViewValue(id, c))));
     setToast(`Exported ${filtered.length} campaign${filtered.length === 1 ? "" : "s"} from ${activeView.name}.`);
   };
 

@@ -178,13 +178,14 @@ npx wrangler d1 execute brand-workspace --remote --file=d1-import.sql
    `perf_team_history` row (by the same user, "Editing closed – ready for perf team").
    Editor → **Dropped** starts nothing: perf stays `NULL` and blocked for good.
 
-The stages and who may act at each one live in **`frontend/src/utils/workflows.js`** — the same file the
+The stages and who may act at each one live in **`shared/workflows.js`** — the same file the
 frontend uses, so the UI and the server can never disagree:
 
 ```
 APPROVAL   Pending →(influencer) Sent for approval →(influencer_lead) Approved / Changes Requested / Rejected / Dropped
            Approved (= "Locked") →(influencer) Live / Dropped   — Live = the influencer's post is live
 EDITOR     Pending →(editor) WIP →(editor) Sent for approval →(editor_lead) Closed / Changes Requested / WIP / Dropped
+           any open stage →(influencer_lead) Editor Changed →(new editor) WIP / Dropped
 PERF TEAM  (starts only when EDITOR is Closed)  Pending →(perf_team) Live / Rejected / Dropped
            Live → Dropped · Rejected → Pending / Dropped · Dropped is final
            EDITOR Dropped → perf never starts (shown as "Not applicable")

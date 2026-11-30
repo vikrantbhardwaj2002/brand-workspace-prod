@@ -3,11 +3,11 @@
 // Editing and perf belong to a campaign's ad videos: see adVideos.js.
 //
 // Workflow rules (stages, who may move a campaign where, "approved only once") come from
-// frontend/src/utils/workflows.js — the SAME file the frontend uses, so the UI and the server
+// shared/workflows.js — the SAME file the frontend uses, so the UI and the server
 // can never disagree. A real backend must implement those rules too.
 import {
-  WORKFLOWS, canTransition, currentStage, addActivity, isSendBack, campaignFieldsFor,
-} from "../../../frontend/src/utils/workflows.js";
+  APPROVAL_STATUS, EDITOR_STATUS, WORKFLOWS, canTransition, currentStage, addActivity, isSendBack, campaignFieldsFor,
+} from "../../../shared/workflows.js";
 import { badRequest, conflict, forbidden, notFound } from "../http.js";
 import { nowIso } from "../db/database.js";
 import { agencyIdByName, serviceIdByNames } from "./lookups.js";
@@ -116,7 +116,7 @@ function toApi(row, approvalHistory = [], adVideos = []) {
     total_cost: sum(row.influencer_fee, row.agency_fee, row.other_cost),
     ad_code: row.ad_code,
     ad_rights_days: row.ad_rights_days,
-    ...adVideoSummary(adVideos), // editor_… / perf_… columns of the campaign table, summed up over its ad videos
+    ...adVideoSummary(adVideos), // the ad video columns of the campaign table
     ad_videos: adVideos,
     approval_status: row.approval_status,
     approval_sent_to: text(row.approval_sent_to_name),            // "Send to" person (name) …
@@ -374,7 +374,7 @@ function toPipelineVideo(video) {
     editor_approval_sent_to: video.editor_approval_sent_to,
     editor_assigned_to: video.editor_assigned_to,
     // when the current step started; "Pending" counts from the day the editor was assigned
-    editor_since: video.editor_status === "Pending"
+    editor_since: video.editor_status === EDITOR_STATUS.PENDING
       ? video.editor_assigned_date || lastStepAt(video.editor_status_history)
       : lastStepAt(video.editor_status_history),
     perf_since: lastStepAt(video.perf_team_history),
@@ -386,7 +386,7 @@ function toPipelineVideo(video) {
 
 export function toPipelineSummaryRow(campaign) {
   const approvalHistory = campaign.approval_history ?? [];
-  const approvedStep = approvalHistory.find((h) => h.status === "Approved");
+  const approvedStep = approvalHistory.find((h) => h.status === APPROVAL_STATUS.APPROVED);
   return {
     id: campaign.id,
     influencer_name: campaign.influencer_name,
@@ -401,7 +401,7 @@ export function toPipelineSummaryRow(campaign) {
     approval_since: approvalHistory.at(-1)?.created_at ?? campaign.created_at ?? "",
     approval_sent_back: sentBack("approval", approvalHistory),
     approved_date: approvedStep?.created_at ?? "",
-    dropped_after_approval: currentStage(campaign, "approval") === "Dropped" && Boolean(approvedStep),
+    dropped_after_approval: currentStage(campaign, "approval") === APPROVAL_STATUS.DROPPED && Boolean(approvedStep),
     ad_videos: campaign.ad_videos.map(toPipelineVideo),
   };
 }

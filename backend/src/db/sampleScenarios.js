@@ -187,15 +187,20 @@ function editorHistory(def, start) {
   const added = def.addedLater ? ["Influencer Lead", "Ad video added"] : ["System import", "Imported from sheet"];
   const h = [step(added[0], "Pending", at(start, "09:00"), added[1], { editor_output_url: "", ...(def.firstEditor !== undefined ? { editor: def.firstEditor } : {}) })];
   // `firstEditor` did not keep the video: the lead gave it to somebody else, before or after the work started.
-  const reassigned = (status, time) => step("Influencer Lead", status, at(addDays(start, status === "WIP" ? 1 : 0), time),
-    `Editor: ${def.firstEditor || "Unassigned"} → ${editor}`, { editor_output_url: "" });
-  if (def.firstEditor !== undefined && !def.reassignedDuringWork) h.push(reassigned("Pending", "12:00"));
+  const changed = (time) => step("Influencer Lead", "Editor Changed", at(addDays(start, def.reassignedDuringWork ? 1 : 0), time),
+    `${def.firstEditor} → ${editor}: Editor is on leave`, { editor_output_url: "" });
+  if (def.firstEditor === "") h.push(step("Influencer Lead", "Pending", at(start, "12:00"), `Editor: Unassigned → ${editor}`, { editor_output_url: "" }));
+  else if (def.firstEditor && !def.reassignedDuringWork) h.push(changed("12:00"));
+  if (status === "Editor Changed") return h;
   if (!editor || status === "Pending") return h;
   const output = `https://drive.google.com/file/d/edit-${def.id}/view`;
   let day = addDays(start, 1);
   h.push(step(def.reassignedDuringWork ? def.firstEditor : editor, "WIP", at(day, "12:30"), "Started editing the reel",
     { editor_output_url: "", ...(def.reassignedDuringWork ? { editor: def.firstEditor } : {}) }));
-  if (def.reassignedDuringWork) h.push(reassigned("WIP", "15:00"));
+  if (def.reassignedDuringWork) {
+    h.push(changed("15:00"));
+    h.push(step(editor, "WIP", at(day, "17:00"), "Took over the edit", { editor_output_url: "" }));
+  }
   if (status === "WIP") return h;
   if (status === "Dropped") return [...h, step("Editor Lead", "Dropped", at(addDays(day, 1), "17:00"), "Raw footage unusable", { editor_output_url: "" })];
   day = addDays(day, 1);
@@ -342,7 +347,7 @@ const EXTRA_AD_VIDEOS = {
   // one waiting for the lead (Ad Video 1), one not started
   1026: [{ note: "6 sec bumper", editor: "Karan Verma", status: "Pending", start: "2026-11-22" }],
   // editor changed before the work started · changed while the work was going on · assigned later
-  1027: [{ note: "15 sec", editor: "Priya Mehta", firstEditor: "Karan Verma", status: "Pending", start: "2026-11-23" },
+  1027: [{ note: "15 sec", editor: "Priya Mehta", firstEditor: "Karan Verma", status: "Editor Changed", start: "2026-11-23" },
          { note: "10 sec", editor: "Aarav Sharma", firstEditor: "Priya Mehta", reassignedDuringWork: true, status: "WIP", start: "2026-11-23" },
          { note: "Reel cover", editor: "Karan Verma", firstEditor: "", status: "WIP", start: "2026-11-24" }],
   // approved, ad videos added, nobody assigned yet (needs the influencer lead). 1031 is approved with no ad videos.

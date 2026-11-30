@@ -3,6 +3,7 @@ import {
   getCouponReport, getAdsReport, getOrdersReport,
   getCouponTrend, getTopCampaigns, getIssueMonthReport, getRedeemMonthReport,
 } from "../utils/api";
+import { downloadCsv } from "../utils/csv";
 import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
 import { SearchableSelect, SearchableMultiSelect } from "../components/SearchableFilter";
 import { SortableTh, useTableSort } from "../components/SortableHeader";
@@ -252,24 +253,11 @@ const contains = (value, term) => String(value ?? "").toLowerCase().includes(ter
 const optionsOf = (rows, key) =>
   [...new Set(rows.map((row) => String(row[key] ?? "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
-function csvEscape(value) {
-  const text = value === null || value === undefined ? "" : String(value);
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
-function downloadCsv(name, columns, rows) {
-  const header = columns.map((c) => csvEscape(c.label)).join(",");
-  const lines = rows.map((row) => columns.map((c) => csvEscape(c.type === "month" ? monthLabel(row[c.key]) : row[c.key])).join(","));
-  const blob = new Blob([[header, ...lines].join("\n")], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = `${name}-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
+const exportCsv = (name, columns, rows) => downloadCsv(
+  `${name}-${new Date().toISOString().slice(0, 10)}.csv`,
+  columns.map((c) => c.label),
+  rows.map((row) => columns.map((c) => (c.type === "month" ? monthLabel(row[c.key]) : row[c.key]))),
+);
 
 // Loads `fetcher(params)` whenever `params` change; answers to older requests are ignored.
 // `pick` turns the answer into the row list (default: the answer itself when it is a list).
@@ -509,7 +497,7 @@ function ReportTable({ columns, rows, loading, error, loadingText, minWidth, sor
                 if (column.type === "platform") {
                   return (
                     <td key={column.key} className="px-3.5 py-3">
-                      <span className={`inline-block rounded-md px-2 py-1 text-[9px] font-bold ring-1 ring-inset ${platformBadgeClass(row.platform)}`}>{row.platform || "—"}</span>
+                      <span className={`inline-block whitespace-nowrap rounded-md px-2 py-1 text-[9px] font-bold ring-1 ring-inset ${platformBadgeClass(row.platform)}`}>{row.platform || "—"}</span>
                     </td>
                   );
                 }
@@ -688,7 +676,7 @@ function CouponInsights() {
           <InsightHeader title={`${metricText} per Month`} note="Hover a month for Applied, Redeemed and Cancelled.">
             <ChoiceSelect label="Month by" value={trendDateBy} onChange={setTrendDateBy} options={TREND_DATE_OPTIONS} />
             <button type="button" className={exportButton} disabled={trend.loading || trend.rows.length === 0}
-              onClick={() => downloadCsv(`coupon-trend-${trendDateBy}`, TREND_COLUMNS, trend.rows)}>↓ Export CSV</button>
+              onClick={() => exportCsv(`coupon-trend-${trendDateBy}`, TREND_COLUMNS, trend.rows)}>↓ Export CSV</button>
           </InsightHeader>
           {trend.error
             ? <div className="m-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] text-rose-700" role="alert">{trend.error}</div>
@@ -710,7 +698,7 @@ function CouponInsights() {
           <InsightHeader title={`${metricText} by Issue Month`}
             note="Rows = Live month. Coupon Issued = campaigns that went live that month. Later = months from the Live month to the Order Date.">
             <button type="button" className={exportButton} disabled={issue.loading || issue.rows.length === 0}
-              onClick={() => downloadCsv(`issue-month-${metric}`, ISSUE_COLUMNS, sortRows(issue.rows, ISSUE_COLUMNS, issueSort))}>↓ Export CSV</button>
+              onClick={() => exportCsv(`issue-month-${metric}`, ISSUE_COLUMNS, sortRows(issue.rows, ISSUE_COLUMNS, issueSort))}>↓ Export CSV</button>
           </InsightHeader>
           <ReportTable columns={ISSUE_COLUMNS} rows={issue.rows} loading={issue.loading} error={issue.error}
             sort={issueSort} onSortChange={setIssueSort}
@@ -723,7 +711,7 @@ function CouponInsights() {
             note="Rows = month of the order's date. Coupon Issued = campaigns that went live that month. Old = months from the coupon's Live month.">
             <ChoiceSelect label="Redeem month by" value={redeemDateBy} onChange={setRedeemDateBy} options={REDEEM_DATE_OPTIONS} />
             <button type="button" className={exportButton} disabled={redeem.loading || redeem.rows.length === 0}
-              onClick={() => downloadCsv(`redeem-month-${metric}-${redeemDateBy}`, REDEEM_COLUMNS, sortRows(redeem.rows, REDEEM_COLUMNS, redeemSort))}>↓ Export CSV</button>
+              onClick={() => exportCsv(`redeem-month-${metric}-${redeemDateBy}`, REDEEM_COLUMNS, sortRows(redeem.rows, REDEEM_COLUMNS, redeemSort))}>↓ Export CSV</button>
           </InsightHeader>
           <ReportTable columns={REDEEM_COLUMNS} rows={redeem.rows} loading={redeem.loading} error={redeem.error}
             sort={redeemSort} onSortChange={setRedeemSort}
@@ -864,7 +852,7 @@ export default function InfluencerPerformance() {
           <div className="flex items-center gap-3">
             <span className="text-[10px] text-slate-500">{recordCount(couponRows.length)}</span>
             <button type="button" className={exportButton} disabled={coupons.loading || couponRows.length === 0}
-              onClick={() => downloadCsv("influencer-coupon-report", COUPON_COLUMNS, couponRows)}>↓ Export CSV</button>
+              onClick={() => exportCsv("influencer-coupon-report", COUPON_COLUMNS, couponRows)}>↓ Export CSV</button>
           </div>
         </div>
         <ReportTable columns={COUPON_COLUMNS} rows={couponRows} loading={coupons.loading} error={coupons.error}
@@ -896,7 +884,7 @@ export default function InfluencerPerformance() {
           <div className="flex items-center gap-3">
             <span className="text-[10px] text-slate-500">{recordCount(adRows.length)}</span>
             <button type="button" className={exportButton} disabled={ads.loading || adRows.length === 0}
-              onClick={() => downloadCsv("meta-ads-performance", AD_COLUMNS, adRows)}>↓ Export CSV</button>
+              onClick={() => exportCsv("meta-ads-performance", AD_COLUMNS, adRows)}>↓ Export CSV</button>
           </div>
         </div>
         <ReportTable columns={AD_COLUMNS} rows={adRows} loading={ads.loading} error={ads.error}
@@ -914,7 +902,7 @@ export default function InfluencerPerformance() {
           <div className="flex items-center gap-3">
             <span className="text-[10px] text-slate-500">{recordCount(orderRows.length)}</span>
             <button type="button" className={exportButton} disabled={orders.loading || orderRows.length === 0}
-              onClick={() => downloadCsv("customer-orders", ORDER_COLUMNS, orderRows)}>↓ Export CSV</button>
+              onClick={() => exportCsv("customer-orders", ORDER_COLUMNS, orderRows)}>↓ Export CSV</button>
           </div>
         </div>
 

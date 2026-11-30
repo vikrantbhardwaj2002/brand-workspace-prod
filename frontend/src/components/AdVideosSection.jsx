@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { addAdVideoActivity, createAdVideo, getAdVideos, getUsersWithRoles, updateAdVideo } from "../utils/api";
-import { STATUS_DIALOG_CONFIG, adVideoCounts, canManageAdVideos, isApproved, lockedLabel } from "../utils/workflows";
+import { EDITOR_STATUS, STATUS_DIALOG_CONFIG, adVideoCounts, canManageAdVideos, isApproved, lockedLabel } from "../utils/workflows";
 import { toastError, toastSuccess } from "../utils/toast";
 import EditorStatusActivityDialog, { displayDate, statusBadgeClass } from "./EditorStatusActivityDialog";
 
@@ -10,7 +10,7 @@ import EditorStatusActivityDialog, { displayDate, statusBadgeClass } from "./Edi
 //   onDraft(bool)        a row is being added or changed and is not saved yet
 //   onDialogOpen(bool)   a status dialog is open on top (Escape must close only that one)
 const NEW = "new";
-// Laptop: a table. Phone and tablet (860px and less): every ad video is a card, so nothing is off-screen.
+// Laptop: a table. Phone and tablet (920px and less): every ad video is a card, so nothing is off-screen.
 const styles = `
 .av-head{flex-wrap:wrap}
 .av-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11px}
@@ -21,11 +21,12 @@ const styles = `
 .av-badge:hover{filter:brightness(.96)}
 .av-badge:disabled{cursor:not-allowed;opacity:.6}
 .av-muted{color:#8a849c}
+.av-nowrap{white-space:nowrap}
 .av-actions{display:flex;gap:6px}
 .av-small{min-height:30px!important;padding:0 12px!important;font-size:10px!important;white-space:nowrap}
 .av-input{height:34px}
 .av-empty{margin:0;padding:22px 15px;color:#8a849c;font-size:11px;text-align:center}
-@media(max-width:860px){
+@media(max-width:920px){
 .av-table,.av-table tbody,.av-table tr,.av-table td{display:block}
 .av-table thead{display:none}
 .av-table tr{padding:10px 12px;border-top:1px solid #eeebf6}
@@ -110,11 +111,7 @@ export default function AdVideosSection({ campaign, user, onChanged, onBusy, onD
 
   // The row being added or changed: note + editor.
   const draftCells = (video) => {
-    const choices = [...editors];
-    // Keep the saved editor selectable even if that person is no longer an active editor.
-    if (video?.editor_assigned_to_id && !choices.some((u) => u.user_id === video.editor_assigned_to_id)) {
-      choices.unshift({ user_id: video.editor_assigned_to_id, name: video.editor_assigned_to });
-    }
+    // Only the first editor is chosen here; later changes are "Editor Changed" in the editor status.
     return (
       <>
         <td data-label="Note">
@@ -122,11 +119,15 @@ export default function AdVideosSection({ campaign, user, onChanged, onBusy, onD
             onKeyDown={stopEnter} onChange={(e) => setDraft({ ...draft, note: e.target.value })} />
         </td>
         <td data-label="Editor" colSpan={2}>
-          <select className="bw-edit-input av-input" value={draft.editor_id} aria-label="Editor" disabled={saving}
-            onChange={(e) => setDraft({ ...draft, editor_id: e.target.value })}>
-            <option value="">Unassigned</option>
-            {choices.map((u) => <option key={u.user_id} value={u.user_id}>{u.name}</option>)}
-          </select>
+          {video?.editor_assigned_to_id ? (
+            <span title="Change the editor in the editor status (Editor Changed)">{video.editor_assigned_to}</span>
+          ) : (
+            <select className="bw-edit-input av-input" value={draft.editor_id} aria-label="Editor" disabled={saving}
+              onChange={(e) => setDraft({ ...draft, editor_id: e.target.value })}>
+              <option value="">Unassigned</option>
+              {editors.map((u) => <option key={u.user_id} value={u.user_id}>{u.name}</option>)}
+            </select>
+          )}
         </td>
         <td className="av-act" colSpan={3}>
           <div className="av-actions">
@@ -162,14 +163,14 @@ export default function AdVideosSection({ campaign, user, onChanged, onBusy, onD
         </p>
       ) : (
         <table className="av-table">
-          <colgroup>{["10%", "25%", "15%", "12%", "16%", "12%", "10%"].map((width, i) => <col key={i} style={{ width }} />)}</colgroup>
+          <colgroup>{["10%", "21%", "14%", "12%", "17%", "16%", "10%"].map((width, i) => <col key={i} style={{ width }} />)}</colgroup>
           <thead>
             <tr>{["Ad Video", "Note", "Editor", "Assigned", "Editing", "Perf", ""].map((h, i) => <th key={i}>{h}</th>)}</tr>
           </thead>
           <tbody>
             {videos.map((v) => {
               const locked = lockedLabel(v, "perf");
-              const finished = v.editor_status === "Closed" || v.editor_status === "Dropped";
+              const finished = v.editor_status === EDITOR_STATUS.CLOSED || v.editor_status === EDITOR_STATUS.DROPPED;
               return (
                 <tr key={v.id}>
                   <td className="av-name">Ad Video {v.video_no}</td>
@@ -179,7 +180,7 @@ export default function AdVideosSection({ campaign, user, onChanged, onBusy, onD
                       <td data-label="Editor" className={v.editor_assigned_to ? undefined : "av-muted"}>{v.editor_assigned_to || "Unassigned"}</td>
                       <td data-label="Assigned">{displayDate(v.editor_assigned_date)}</td>
                       <td data-label="Editing">{badge(v, "editor", v.editor_status)}</td>
-                      <td data-label="Perf">{locked ? <span className="av-muted">{locked}</span> : badge(v, "perf", v.perf_team_status)}</td>
+                      <td data-label="Perf">{locked ? <span className="av-muted av-nowrap">{locked}</span> : badge(v, "perf", v.perf_team_status)}</td>
                       <td className="av-act">
                         {canManage && approved && !finished ? (
                           <div className="av-actions">

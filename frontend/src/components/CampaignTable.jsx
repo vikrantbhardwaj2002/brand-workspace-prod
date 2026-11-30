@@ -83,7 +83,7 @@ button:focus-visible,a:focus-visible{outline:3px solid rgba(71,85,105,.2);outlin
 .campaignTable-component .metric-live,
 .campaignTable-component .metric-locked,
 .campaignTable-component .metric-cpv,
-.campaignTable-component .metric-cpe{display:inline-block;padding:4px 7px;border-radius:5px;font-size:9px;font-weight:650;background:#f3f4f6;color:#4b5563;border:1px solid #e5e7eb}
+.campaignTable-component .metric-cpe{display:inline-block;white-space:nowrap;padding:4px 7px;border-radius:5px;font-size:9px;font-weight:650;background:#f3f4f6;color:#4b5563;border:1px solid #e5e7eb}
 .campaignTable-component .metric-spend,
 .campaignTable-component .metric-views,
 .campaignTable-component .metric-engagement,

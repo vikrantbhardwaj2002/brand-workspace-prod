@@ -1,0 +1,6 @@
+{
+  "name": "brand-workspace-shared",
+  "private": true,
+  "description": "Rules used by both the frontend and the backend.",
+  "type": "module"
+}

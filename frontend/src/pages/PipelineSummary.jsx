@@ -8,6 +8,7 @@ import {
 import { useAuth } from "../context/AuthContext";
 import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
 import { SortableTh, useTableSort } from "../components/SortableHeader";
+import { downloadCsv } from "../utils/csv";
 import { dateParts } from "../utils/dateParts";
 import {
   STATUS_GROUPS,
@@ -18,6 +19,9 @@ import {
   isAdsLive,
   inApprovalPipeline,
   adVideoCounts,
+  APPROVAL_STATUS,
+  EDITOR_STATUS,
+  PERF_STATUS,
 } from "../utils/workflows";
 import ApprovalDialog from "../components/ApprovalDialog";
 import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
@@ -54,13 +58,13 @@ const editorLabel = (r) => {
   if (!r.ad_videos) return r.editor_status;
   if (!r.ad_videos.length) return "";
   const { total, ready } = adVideoCounts(r.ad_videos);
-  return total ? `${ready} of ${total} ready` : "Dropped";
+  return total ? `${ready} of ${total} ready` : EDITOR_STATUS.DROPPED;
 };
 const perfLabel = (r) => {
   if (!r.ad_videos) return r.perf_team_status;
   if (!r.ad_videos.length) return "";
   const { total, live } = adVideoCounts(r.ad_videos);
-  return total ? `${live} of ${total} live` : "Dropped";
+  return total ? `${live} of ${total} live` : EDITOR_STATUS.DROPPED;
 };
 
 // Blank values get their own bucket so every table's Total row still equals Profiles submitted.
@@ -104,6 +108,8 @@ function badgeClass(status) {
       return "bg-amber-50 text-amber-700 ring-amber-200";
     case "sent for approval":
       return "bg-violet-50 text-violet-700 ring-violet-200";
+    case "editor changed":
+      return "bg-indigo-50 text-indigo-700 ring-indigo-200";
     case "changes requested":
       return "bg-orange-50 text-orange-700 ring-orange-200";
     case "rejected":
@@ -167,15 +173,15 @@ function needsActionItems(rows) {
   for (const r of rows) {
     const a = r.approval_status;
     // Rejected or Dropped campaigns are finished: nobody needs to act on them.
-    if (a === "Rejected" || a === "Dropped") continue;
+    if (a === APPROVAL_STATUS.REJECTED || a === APPROVAL_STATUS.DROPPED) continue;
 
-    if (a === "Pending" || a === "Changes Requested") {
+    if (a === APPROVAL_STATUS.PENDING || a === APPROVAL_STATUS.CHANGES_REQUESTED) {
       add(r, { stage: `Approval · ${a}`, actor: pocOf(r), since: r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" });
-    } else if (a === "Sent for approval") {
+    } else if (a === APPROVAL_STATUS.SENT_FOR_APPROVAL) {
       add(r, r.approval_sent_to
         ? { stage: "Approval · Sent for approval", actor: r.approval_sent_to, since: r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" }
         : { stage: "Approval · Sent for approval", actor: ROLE_LABEL.influencer_lead, actorRole: "influencer_lead", since: r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" });
-    } else if (a === "Approved") {
+    } else if (a === APPROVAL_STATUS.APPROVED) {
       add(r, { stage: "Approved · not live", actor: pocOf(r), since: r.approved_date || r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" });
     }
 
@@ -184,11 +190,11 @@ function needsActionItems(rows) {
       const name = `Ad Video ${v.video_no}`;
       const addVideo = (item) => add(v, { ...item, label: name });
       const e = v.editor_status;
-      if (e !== "Closed" && e !== "Dropped" && !v.editor_assigned_to) {
+      if (e !== EDITOR_STATUS.CLOSED && e !== EDITOR_STATUS.DROPPED && !v.editor_assigned_to) {
         addVideo({ stage: "No editor assigned", actor: ROLE_LABEL.influencer_lead, actorRole: "influencer_lead", since: v.editor_since, sentBack: 0, dialog: "editor" });
-      } else if (e === "Pending" || e === "WIP" || e === "Changes Requested") {
+      } else if (e === EDITOR_STATUS.PENDING || e === EDITOR_STATUS.WIP || e === EDITOR_STATUS.CHANGES_REQUESTED || e === EDITOR_STATUS.EDITOR_CHANGED) {
         addVideo({ stage: `Editor · ${e}`, actor: v.editor_assigned_to, since: v.editor_since, sentBack: v.editor_sent_back, dialog: "editor" });
-      } else if (e === "Sent for approval") {
+      } else if (e === EDITOR_STATUS.SENT_FOR_APPROVAL) {
         addVideo(v.editor_approval_sent_to
           ? { stage: "Editor · Sent for approval", actor: v.editor_approval_sent_to, since: v.editor_since, sentBack: v.editor_sent_back, dialog: "editor" }
           : { stage: "Editor · Sent for approval", actor: ROLE_LABEL.editor_lead, actorRole: "editor_lead", since: v.editor_since, sentBack: v.editor_sent_back, dialog: "editor" });
@@ -196,9 +202,9 @@ function needsActionItems(rows) {
 
       // Perf exists only after editor status is Closed. It does not wait for the influencer's post to be live.
       const p = v.perf_team_status;
-      if (p === "Rejected" && e === "Closed") {
+      if (p === PERF_STATUS.REJECTED && e === EDITOR_STATUS.CLOSED) {
         addVideo({ stage: "Perf · Rejected", actor: ROLE_LABEL.perf_team, actorRole: "perf_team", since: v.perf_since, sentBack: v.perf_sent_back, dialog: "perf" });
-      } else if (e === "Closed" && p === "Pending") {
+      } else if (e === EDITOR_STATUS.CLOSED && p === PERF_STATUS.PENDING) {
         addVideo({ stage: "Ready for ads", actor: ROLE_LABEL.perf_team, actorRole: "perf_team", since: v.perf_since, sentBack: v.perf_sent_back, dialog: "perf" });
       }
     }
@@ -211,25 +217,7 @@ function toneOf(item) {
   const r = item.row;
   if (item.dialog === "approval") return STAGE_COLOR[approvalGroupOf(r)] ?? STAGE_COLOR.dropped;
   if (item.dialog === "editor") return r.editor_assigned_to ? EDITOR_COLOR[editorGroupOf(r)] ?? STAGE_COLOR.dropped : STAGE_COLOR.dropped;
-  return r.perf_team_status === "Rejected" ? STAGE_COLOR.rejected : STAGE_COLOR.live;
-}
-
-/* ── CSV export ─────────────────────────────────────────────────────────── */
-
-function downloadCsv(filename, headers, lines) {
-  const cell = (v) => {
-    const t = v == null ? "" : String(v);
-    return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
-  };
-  const csv = [headers, ...lines].map((line) => line.map(cell).join(",")).join("\n");
-  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  return r.perf_team_status === PERF_STATUS.REJECTED ? STAGE_COLOR.rejected : STAGE_COLOR.live;
 }
 
 /* ── Small UI pieces ────────────────────────────────────────────────────── */

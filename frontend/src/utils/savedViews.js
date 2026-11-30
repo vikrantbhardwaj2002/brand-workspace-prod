@@ -9,13 +9,13 @@ const SAVED_VIEWS = [
     id: "Inf Perf1",
     name: "Influencer Performance",
     isDefault: false,
-    value: ["poc", { total_cost: "influencer_fee+agency_fee+other_cost" }, "views",{ CPV: "spends/views" }, {"total_engagement":"likes+comments+shares+reposts+saves"},{ CPE: "spends/(likes+comments+shares+reposts+saves)" }, "coupons_applied","coupons_redeemed", "approval_status","editor_assigned_to","per_live_date"],
+    value: ["poc", { total_cost: "influencer_fee+agency_fee+other_cost" }, "views",{ CPV: "spends/views" }, {"total_engagement":"likes+comments+shares+reposts+saves"},{ CPE: "spends/(likes+comments+shares+reposts+saves)" }, "coupons_applied","coupons_redeemed", "approval_status","ad_video_editors","first_ad_live_date"],
   },
   {
     id: "Approval View",
     name: "Approval Stage View",
     isDefault: true,
-    value: ["poc", "total_cost", "influencer_fee", "agency_fee", "other_cost", "approval_status", "editor_assigned_to","per_live_date"],
+    value: ["poc", "total_cost", "influencer_fee", "agency_fee", "other_cost", "approval_status", "ad_video_editors","first_ad_live_date"],
   },
 ];
 // Views changed in the UI last only for the current browser session (reset on refresh).

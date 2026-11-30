@@ -2,9 +2,9 @@
 // A campaign has as many as needed (or none). Each has its own editor, editor status and perf status.
 // An ad video carries the same editor_… / perf_… fields the shared rules in workflows.js read.
 import {
-  WORKFLOWS, isApproved, currentStage, addActivity, isWorkflowOpen, workflowsOpenedBy, canManageAdVideos,
+  EDITOR_STATUS, WORKFLOWS, isApproved, currentStage, addActivity, isWorkflowOpen, workflowsOpenedBy, canManageAdVideos,
   nextVideoStages, adVideoCounts,
-} from "../../../frontend/src/utils/workflows.js";
+} from "../../../shared/workflows.js";
 import { badRequest, conflict, forbidden, notFound } from "../http.js";
 import { nowIso } from "../db/database.js";
 import { assignments, columnList, has, placeholders, sendToUserId, toDate } from "./shared.js";
@@ -19,7 +19,7 @@ const MAX_NOTE = 200;
 /* ── Reading ──────────────────────────────────────────────────────────────── */
 
 const SELECT_VIDEOS = `
-  SELECT v.*, c.influencer_name, eu.name AS editor_name, au.name AS assigned_by_name,
+  SELECT v.*, c.influencer_name, c.approval_status AS campaign_approval_status, eu.name AS editor_name, au.name AS assigned_by_name,
          est.name AS sent_to_name, cu.name AS created_by_name
   FROM ad_videos v
   JOIN influencer_campaigns c ON c.id = v.campaign_id
@@ -54,6 +54,7 @@ const toApi = (row, histories = {}) => ({
   id: row.id,
   campaign_id: row.campaign_id,
   influencer_name: row.influencer_name,
+  campaign_approval_status: row.campaign_approval_status, // workflows.js: the editor can be changed only when approved
   video_no: row.video_no,
   note: row.note,
   editor_assigned_to: row.editor_name ?? "",
@@ -89,20 +90,21 @@ async function getAdVideo(db, id) {
   return toApi(row, (await loadHistories(db, "ad_video_id", id))[id]);
 }
 
-// What the campaign table (Home) and its CSV show in the editor / perf columns.
+// What the campaign table (Home) and its CSV show about a campaign's ad videos. The names differ from the
+// ad video's own fields on purpose: "2 of 3 ready" is a summary, never a status to check.
 export function adVideoSummary(videos) {
   const { total, ready, live } = adVideoCounts(videos);
   const list = (key) => [...new Set(videos.map((v) => v[key]).filter(Boolean))];
-  const progress = (count, word) => (!videos.length ? "" : total ? `${count} of ${total} ${word}` : "Dropped");
+  const progress = (count, word) => (!videos.length ? "" : total ? `${count} of ${total} ${word}` : EDITOR_STATUS.DROPPED);
   return {
-    editor_assigned_to: list("editor_assigned_to").join(", "),
-    editor_assigned_date: list("editor_assigned_date").sort().at(-1) ?? "", // latest
-    editor_assigned_to_remarks: list("note").join(", "),
-    editor_status: progress(ready, "ready"),
-    editor_output_url: list("editor_output_url").join(", "),
-    perf_team_status: progress(live, "live"),
-    per_live_date: list("per_live_date").sort()[0] ?? "", // first ad that went live
-    ads_name: list("ads_name").join(", "),
+    ad_video_editors: list("editor_assigned_to").join(", "),
+    ad_video_assigned_date: list("editor_assigned_date").sort().at(-1) ?? "", // latest
+    ad_video_notes: list("note").join(", "),
+    ad_videos_ready: progress(ready, "ready"),
+    ad_video_links: list("editor_output_url").join(", "),
+    ad_videos_live: progress(live, "live"),
+    first_ad_live_date: list("per_live_date").sort()[0] ?? "", // first ad that went live
+    ad_video_ads_names: list("ads_name").join(", "),
   };
 }
 
@@ -169,33 +171,34 @@ export async function createAdVideo(db, campaignId, input, me) {
 }
 
 // PATCH /ad-videos/:id   { note?, editor_id? }
-// Not after editing is Closed or Dropped. A changed editor keeps the status and link; the history gets a row.
+// Not after editing is Closed or Dropped. Only the FIRST editor is assigned
+// here; changing one is the workflow step "Editor Changed" (addAdVideoActivity), so it always has a comment.
 export async function updateAdVideo(db, id, input, me) {
   assertCanManage(me);
   const video = await getAdVideo(db, id);
   await approvedCampaign(db, video.campaign_id);
   const from = video.editor_status;
-  if (from === "Closed" || from === "Dropped") throw badRequest(`Editing is ${from}. Add a new ad video instead.`);
+  if (from === EDITOR_STATUS.CLOSED || from === EDITOR_STATUS.DROPPED) throw badRequest(`Editing is ${from}. Add a new ad video instead.`);
 
   const now = nowIso();
   const cols = { modified_at: now, modified_by: me.id };
   if (has(input, "note")) cols.note = readNote(input.note);
   let editorChanged = false;
-  // An unchanged editor is left alone, even if that person is no longer an active editor.
   if (has(input, "editor_id") && String(input.editor_id ?? "") !== String(video.editor_assigned_to_id ?? "")) {
+    if (video.editor_assigned_to_id) throw badRequest('This ad video already has an editor. Use "Editor Changed" in its editor status.');
     const editorId = await readEditorId(db, input.editor_id);
-    if (!editorId && from !== "Pending") throw badRequest("Work has started: choose another editor instead of removing the editor.");
     editorChanged = true;
     Object.assign(cols, { editor_id: editorId, assigned_by: editorId ? me.id : null, assigned_date: editorId ? now.slice(0, 10) : null });
   }
   const statements = [];
   if (editorChanged) {
-    const name = cols.editor_id ? (await db.get("SELECT name FROM users WHERE id = ?", cols.editor_id)).name : "Unassigned";
+    const name = (await db.get("SELECT name FROM users WHERE id = ?", cols.editor_id)).name;
     statements.push([`INSERT INTO editor_status_history (campaign_id, ad_video_id, editor_id, status, remarks, created_at, created_by, modified_at, modified_by)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ad_videos WHERE id = ? AND editor_status = ?)`,
-      video.campaign_id, id, cols.editor_id, from, `Editor: ${video.editor_assigned_to || "Unassigned"} → ${name}`, now, me.id, now, me.id, id, from]);
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ad_videos WHERE id = ? AND editor_status = ? AND editor_id IS NULL)`,
+      video.campaign_id, id, cols.editor_id, from, `Editor: Unassigned → ${name}`, now, me.id, now, me.id, id, from]);
   }
-  statements.push([`UPDATE ad_videos SET ${assignments(cols)} WHERE id = ? AND editor_status = ?`, ...Object.values(cols), id, from]);
+  statements.push([`UPDATE ad_videos SET ${assignments(cols)} WHERE id = ? AND editor_status = ? AND editor_id IS ?`,
+    ...Object.values(cols), id, from, video.editor_assigned_to_id]);
   const results = await db.batch(statements);
   if (results.at(-1).changes === 0) throw conflict("Someone else has just changed this ad video. Reload the page and try again.");
   return getAdVideo(db, id);
@@ -203,9 +206,11 @@ export async function updateAdVideo(db, id, input, me) {
 
 /* ── Editor / perf activity ──────────────────────────────────────────────── */
 
-// POST /ad-videos/:id/activities   { workflow: "editor" | "perf", status, comment, sent_to?, editor_output_url?, per_live_date? }
+// POST /ad-videos/:id/activities   { workflow: "editor" | "perf", status, comment, sent_to?, editor_output_url?, per_live_date?, new_editor_id? }
 //   0. perf only after this video's editor status is Closed                              → else 403
 //   1. the user's roles must allow the step; an editor's steps belong to the assigned editor → else 403
+//      "Editor Changed" (influencer lead, admin): new_editor_id = another active editor. The video goes to
+//      that person, its output link and "Send to" are cleared (the old ones stay in the history)
 //   2. comment and the stage's `fields` (workflows.js) are required                       → else 400
 //   3. in ONE batch: the history row, the video's status, and (editor → Closed) perf starts at "Pending".
 //      It writes only while the status and the editor are still the ones checked above     → else 409
@@ -222,25 +227,33 @@ export async function addAdVideoActivity(db, id, input, me) {
     throw forbidden(`You cannot set "${to}" from "${currentStage(video, key)}" on this ad video.`);
   }
   const extras = {};
-  if (key === "editor" && has(input, "editor_output_url")) extras.editor_output_url = String(input.editor_output_url ?? "").trim();
+  const changesEditor = key === "editor" && to === EDITOR_STATUS.EDITOR_CHANGED;
+  if (key === "editor" && !changesEditor && has(input, "editor_output_url")) extras.editor_output_url = String(input.editor_output_url ?? "").trim();
   if (key === "perf" && has(input, "per_live_date")) extras.per_live_date = toDate("per_live_date", input.per_live_date);
   try {
-    addActivity(video, key, { to, comment, user: me.name, roles: me.roles, sent_to: input.sent_to, ...extras }); // shared rule checks
+    addActivity(video, key, { to, comment, user: me.name, roles: me.roles, sent_to: input.sent_to, new_editor_id: input.new_editor_id, ...extras }); // shared rule checks
   } catch (error) {
     throw badRequest(error.message);
   }
   const sentTo = await sendToUserId(db, key, to, input.sent_to); // null unless this stage needs "Send to"
+
+  const newEditorId = changesEditor ? await readEditorId(db, input.new_editor_id) : null;
+  if (changesEditor && newEditorId === video.editor_assigned_to_id) throw badRequest("Choose a different editor.");
+  const newEditorName = newEditorId ? (await db.get("SELECT name FROM users WHERE id = ?", newEditorId)).name : "";
 
   const now = nowIso();
   const from = video[wf.statusKey] ?? null;
   const editorId = video.editor_assigned_to_id;
   const audit = { created_at: now, created_by: me.id, modified_at: now, modified_by: me.id };
   const history = {
-    campaign_id: video.campaign_id, ad_video_id: id, status: to, remarks: comment, ...extras,
-    ...(key === "editor" ? { editor_id: editorId } : { ads_name: video.ads_name }),
+    campaign_id: video.campaign_id, ad_video_id: id, status: to,
+    remarks: changesEditor ? `${video.editor_assigned_to} → ${newEditorName}: ${comment}` : comment, ...extras,
+    ...(key === "editor" ? { editor_id: newEditorId ?? editorId } : { ads_name: video.ads_name }),
     ...(sentTo ? { sent_to: sentTo } : {}), ...audit,
   };
-  const cols = { [wf.statusKey]: to, ...extras, ...(sentTo ? { [wf.sentToKey]: sentTo } : {}), modified_at: now, modified_by: me.id };
+  const cols = { [wf.statusKey]: to, ...extras, ...(sentTo ? { [wf.sentToKey]: sentTo } : {}),
+    ...(changesEditor ? { editor_id: newEditorId, assigned_by: me.id, assigned_date: now.slice(0, 10), editor_output_url: "", editor_approval_sent_to: null } : {}),
+    modified_at: now, modified_by: me.id };
   const unchanged = `id = ? AND ${wf.statusKey} IS ? AND editor_id IS ?`;
   const results = await db.batch([
     [`INSERT INTO ${HISTORY[key].table} (${columnList(history)}) SELECT ${placeholders(history)}

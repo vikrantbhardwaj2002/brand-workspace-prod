@@ -1,8 +1,9 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { WORKFLOWS, currentStage, nextVideoStages, stageFieldsFor, addActivity, isWorkflowOpen, isFinalStage } from "../utils/workflows";
+import { EDITOR_STATUS, WORKFLOWS, currentStage, nextVideoStages, stageFieldsFor, addActivity, isWorkflowOpen, isFinalStage } from "../utils/workflows";
 import { toastError, toastSuccess } from "../utils/toast";
+import { getUsersWithRoles } from "../utils/api";
 import SendToField, { useSendTo } from "./SendToField";
 import { SortableTh, useTableSort } from "./SortableHeader";
 
@@ -47,6 +48,8 @@ export function statusBadgeClass(status) {
       return "bg-amber-50 text-amber-700 ring-amber-200";
     case "sent for approval":
       return "bg-violet-50 text-violet-700 ring-violet-200";
+    case "editor changed":
+      return "bg-indigo-50 text-indigo-700 ring-indigo-200";
     case "changes requested":
       return "bg-orange-50 text-orange-700 ring-orange-200";
     case "rejected":
@@ -91,7 +94,13 @@ export default function EditorStatusActivityDialog({
     [campaign, workflowKey, user]
   );
 
-  const [status, setStatus] = useState(options[0] ?? "");
+  // "Dropped" and "Editor Changed" are never pre-selected: they must be chosen on purpose.
+  const changeTo = EDITOR_STATUS.EDITOR_CHANGED;
+  const firstOption = options.find((o) => o !== EDITOR_STATUS.DROPPED && o !== changeTo) ?? "";
+  const [status, setStatus] = useState(firstOption);
+  const changesEditor = workflowKey === "editor" && status === changeTo;
+  const [editors, setEditors] = useState(null); // loaded when "Editor Changed" is chosen
+  const [newEditorId, setNewEditorId] = useState("");
   const [date, setDate] = useState(
     config.hasDate ? campaign[config.dateKey] || "" : ""
   );
@@ -104,11 +113,24 @@ export default function EditorStatusActivityDialog({
   const sendTo = useSendTo(campaign, workflowKey, status); // "Send to" person for "Sent for approval"
   const hasSentTo = Boolean(WORKFLOWS[workflowKey]?.sentToKey); // editor: yes, perf: no
 
-  const showUrlField = Boolean(config.urlKey);
+  const showUrlField = Boolean(config.urlKey) && Boolean(status) && !changesEditor;
 
   useEffect(() => {
-    setStatus(options[0] ?? "");
-  }, [options]);
+    setStatus(firstOption);
+    setNewEditorId("");
+  }, [options, firstOption]);
+
+  useEffect(() => {
+    if (!changesEditor || editors) return undefined;
+    let active = true;
+    getUsersWithRoles()
+      .then((rows) => { if (active) setEditors(rows.filter((u) => u.roles.includes("editor"))); })
+      .catch(() => { if (active) setError("Editors could not be loaded. Close and open the dialog again."); });
+    return () => { active = false; };
+  }, [changesEditor, editors]);
+
+  const savedUrl = config.urlKey ? campaign[config.urlKey] || "" : "";
+  useEffect(() => { setOutputUrl(savedUrl); }, [savedUrl]);
 
   useEffect(() => {
     const onKey = (event) => {
@@ -134,7 +156,16 @@ export default function EditorStatusActivityDialog({
     if (saving) return;
     setError("");
 
+    if (!status) {
+      setError("Choose a status.");
+      return;
+    }
+
     const extra = {};
+
+    if (changesEditor) {
+      extra.new_editor_id = newEditorId ? Number(newEditorId) : "";
+    }
 
     if (config.hasDate) {
       extra[config.dateKey] = date;
@@ -200,10 +231,10 @@ export default function EditorStatusActivityDialog({
               {config.title} · {title}
             </h2>
 
-            <p className="mt-1.5 flex items-center gap-1.5 text-[10px] text-slate-500">
+            <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
               {config.subtitle} · Current stage:
               <span
-                className={`inline-block rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${statusBadgeClass(
+                className={`inline-block whitespace-nowrap rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${statusBadgeClass(
                   stage
                 )}`}
               >
@@ -230,7 +261,7 @@ export default function EditorStatusActivityDialog({
             </h3>
 
             <div className="max-h-[260px] overflow-auto rounded-lg border border-slate-200">
-              <table className="w-full min-w-[460px] border-collapse text-left text-[10.5px]">
+              <table className="w-full min-w-[600px] border-collapse text-left text-[10.5px]">
                 <thead>
                   <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-wide text-slate-500">
                     <SortableTh sortKey="user" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">User</SortableTh>
@@ -268,7 +299,7 @@ export default function EditorStatusActivityDialog({
                         </td>
                         <td className="px-3 py-2.5">
                           <span
-                            className={`inline-block rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${statusBadgeClass(
+                            className={`inline-block whitespace-nowrap rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${statusBadgeClass(
                               entry.status
                             )}`}
                           >
@@ -329,6 +360,7 @@ export default function EditorStatusActivityDialog({
                       onChange={(e) => { setStatus(e.target.value); setError(""); }}
                       className="h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
                     >
+                      {!firstOption && <option value="">Choose a status</option>}
                       {options.map((option) => (
                         <option key={option} value={option}>
                           {option}
@@ -336,6 +368,28 @@ export default function EditorStatusActivityDialog({
                       ))}
                     </select>
                   </label>
+
+                  {changesEditor && (
+                    <label className="flex flex-col gap-1.5 sm:col-span-2">
+                      <span className="text-[10px] font-bold text-slate-600">
+                        New editor <span className="text-rose-500">*</span>
+                        <span className="ml-1 font-medium text-slate-400">(now: {campaign.editor_assigned_to})</span>
+                      </span>
+                      <select
+                        value={newEditorId}
+                        onChange={(e) => { setNewEditorId(e.target.value); setError(""); }}
+                        required
+                        disabled={!editors}
+                        className="h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 disabled:bg-slate-50 disabled:text-slate-400"
+                      >
+                        <option value="">{editors ? "Choose an editor" : "Loading editors…"}</option>
+                        {(editors ?? []).filter((u) => u.user_id !== campaign.editor_assigned_to_id).map((u) => (
+                          <option key={u.user_id} value={u.user_id}>{u.name}</option>
+                        ))}
+                      </select>
+                      <span className="text-[10px] font-medium text-slate-400">The new editor starts again. The output link is cleared; the old one stays in the history.</span>
+                    </label>
+                  )}
 
                   <SendToField sendTo={sendTo} />
 

@@ -9,7 +9,8 @@ import {
 import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
 import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
 import { SortableTh, useTableSort } from "../components/SortableHeader";
-import { STATUS_DIALOG_CONFIG, lockedLabel } from "../utils/workflows";
+import { EDITOR_STATUS, STATUS_DIALOG_CONFIG, lockedLabel } from "../utils/workflows";
+import { downloadCsv } from "../utils/csv";
 import { SearchableSelect } from "../components/SearchableFilter";
 
 const MONTHS = [
@@ -53,24 +54,11 @@ const CSV_COLUMNS = [
   ["Ad Rights Days", (v) => v.ad_rights_days],
 ];
 
-function downloadCsv(rows) {
-  const cell = (value) => {
-    const text = String(value ?? "");
-    // A leading = + - @ would run as a formula in Excel: the apostrophe keeps it as text.
-    const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
-    return `"${safe.replace(/"/g, '""')}"`;
-  };
-  const lines = [CSV_COLUMNS.map(([label]) => label), ...rows.map((row) => CSV_COLUMNS.map(([, valueOf]) => valueOf(row)))];
-  const csv = `﻿${lines.map((line) => line.map(cell).join(",")).join("\r\n")}`;
-  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `editing-go-live_${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
+const exportCsv = (rows) => downloadCsv(
+  `editing-go-live_${new Date().toISOString().slice(0, 10)}.csv`,
+  CSV_COLUMNS.map(([label]) => label),
+  rows.map((row) => CSV_COLUMNS.map(([, valueOf]) => valueOf(row))),
+);
 
 const CURRENT_YEAR = String(new Date().getFullYear());
 const yearOf = (campaign) => dateParts(campaign.date).year;
@@ -83,7 +71,7 @@ function ensureHistories(campaign) {
     : [{
         user: campaign.created_by || "System import",
         comment: "",
-        status: campaign.editor_status || "Pending",
+        status: campaign.editor_status || EDITOR_STATUS.PENDING,
         created_at: campaign.editor_assigned_date
           ? `${campaign.editor_assigned_date}T09:00:00+05:30`
           : (campaign.created_at || new Date().toISOString()),
@@ -119,6 +107,9 @@ function statusBadgeClass(status) {
 
     case "sent for approval":
       return "bg-violet-50 text-violet-700 ring-violet-200";
+
+    case "editor changed":
+      return "bg-indigo-50 text-indigo-700 ring-indigo-200";
 
     case "changes requested":
       return "bg-orange-50 text-orange-700 ring-orange-200";
@@ -264,11 +255,11 @@ export default function EditingGoLive() {
     let pending = 0;
 
     for (const { campaign } of filteredCampaigns) {
-      const status = String(campaign.editor_status ?? "").toLowerCase();
+      const status = campaign.editor_status;
 
-      if (status === "closed") completed += 1;
+      if (status === EDITOR_STATUS.CLOSED) completed += 1;
 
-      if (status === "pending" || status === "wip")
+      if ([EDITOR_STATUS.PENDING, EDITOR_STATUS.WIP, EDITOR_STATUS.EDITOR_CHANGED].includes(status))
         pending += 1;
     }
 
@@ -400,7 +391,7 @@ export default function EditingGoLive() {
               type="button"
               className="h-[30px] rounded-lg border border-slate-200 bg-white px-3 text-[10px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
               disabled={loading || sortedRows.length === 0}
-              onClick={() => downloadCsv(sortedRows.map(({ campaign }) => campaign))}
+              onClick={() => exportCsv(sortedRows.map(({ campaign }) => campaign))}
             >
               ↓ Export CSV
             </button>
@@ -472,7 +463,7 @@ export default function EditingGoLive() {
           </div>
 
           <div className="mt-1.5 text-[10px] text-slate-400">
-            Ad videos with editor status “Pending” or “WIP”
+            Ad videos with editor status “Pending”, “Editor Changed” or “WIP”
           </div>
         </div>
 
@@ -555,7 +546,7 @@ export default function EditingGoLive() {
                       <button
                         type="button"
                         onClick={() => setStatusDialog({ type: "editor", id })}
-                        className={`inline-block rounded-md px-2 py-1 text-[9px] font-bold ring-1 ring-inset transition hover:ring-2 ${statusBadgeClass(campaign.editor_status)}`}
+                        className={`inline-block whitespace-nowrap rounded-md px-2 py-1 text-[9px] font-bold ring-1 ring-inset transition hover:ring-2 ${statusBadgeClass(campaign.editor_status)}`}
                         title="Update editor status"
                       >
                         {campaign.editor_status || "—"}
@@ -578,7 +569,7 @@ export default function EditingGoLive() {
                     <td className="px-4 py-3">
                       {perfLocked ? (
                         <span
-                          className="inline-block rounded-md bg-slate-50 px-2 py-1 text-[9px] font-semibold text-slate-400 ring-1 ring-inset ring-slate-200"
+                          className="inline-block whitespace-nowrap rounded-md bg-slate-50 px-2 py-1 text-[9px] font-semibold text-slate-400 ring-1 ring-inset ring-slate-200"
                           title={perfLocked === "Not applicable"
                             ? "Editing was dropped, so the perf team has nothing to do."
                             : "Perf team can act once editor status is Closed."}
@@ -589,7 +580,7 @@ export default function EditingGoLive() {
                         <button
                           type="button"
                           onClick={() => setStatusDialog({ type: "perf", id })}
-                          className={`inline-block rounded-md px-2 py-1 text-[9px] font-bold ring-1 ring-inset transition hover:ring-2 ${statusBadgeClass(campaign.perf_team_status)}`}
+                          className={`inline-block whitespace-nowrap rounded-md px-2 py-1 text-[9px] font-bold ring-1 ring-inset transition hover:ring-2 ${statusBadgeClass(campaign.perf_team_status)}`}
                           title="Update performance team status"
                         >
                           {campaign.perf_team_status || "—"}

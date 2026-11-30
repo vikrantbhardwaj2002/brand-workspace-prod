@@ -1,5 +1,5 @@
 // Small helpers used by campaigns.js and adVideos.js.
-import { sendToRoles } from "../../../frontend/src/utils/workflows.js";
+import { sendToRoles } from "../../../shared/workflows.js";
 import { badRequest } from "../http.js";
 
 // SQL pieces for a { column: value } object: "a, b", "?, ?" and "a = ?, b = ?".

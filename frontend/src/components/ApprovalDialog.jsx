@@ -103,7 +103,7 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
             <h2 className="m-0 text-[15px] font-extrabold text-slate-800">Approval history · {campaign.influencer_name || "Influencer"}</h2>
             <p className="mt-1.5 flex items-center gap-1.5 text-[10px] text-slate-500">
               Current stage:
-              <span className={`inline-block rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${badgeClass(stage)}`}>{stage}</span>
+              <span className={`inline-block whitespace-nowrap rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${badgeClass(stage)}`}>{stage}</span>
             </p>
           </div>
           <button type="button" aria-label="Close dialog" disabled={saving} className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-lg text-slate-500 hover:bg-slate-200 disabled:opacity-50" onClick={onClose}>×</button>
@@ -114,7 +114,7 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
           <section className="mb-5">
             <h3 className="m-0 mb-2 text-[12px] font-bold text-slate-700">Approval activity</h3>
             <div className="max-h-[260px] overflow-auto rounded-lg border border-slate-200">
-              <table className="w-full min-w-[460px] border-collapse text-left text-[10.5px]">
+              <table className="w-full min-w-[600px] border-collapse text-left text-[10.5px]">
                 <thead>
                   <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-wide text-slate-500">
                     <SortableTh sortKey="user" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">User</SortableTh>
@@ -132,7 +132,7 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
                       <td className="px-3 py-2.5">{h.user || "—"}</td>
                       <td className="max-w-[220px] whitespace-normal px-3 py-2.5">{h.comment || "—"}</td>
                       <td className="px-3 py-2.5">
-                        <span className={`inline-block rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${badgeClass(h.status)}`}>{h.status || "—"}</span>
+                        <span className={`inline-block whitespace-nowrap rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${badgeClass(h.status)}`}>{h.status || "—"}</span>
                       </td>
                       <td className="px-3 py-2.5">{h.sent_to || "—"}</td>
                       <td className="px-3 py-2.5">{timestampLabel(h.created_at)}</td>

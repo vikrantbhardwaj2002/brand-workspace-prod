@@ -93,7 +93,7 @@ test("GET /campaigns returns the UI shape with computed fields", async () => {
   assert.equal(c.services, "Korean Waxing ritual");
   assert.equal(c.agency_source, "Direct");
   assert.equal(c.poc, "kashish");
-  assert.equal(c.editor_assigned_to, "Priya Mehta");
+  assert.equal(c.ad_video_editors, "Priya Mehta");
   assert.equal(c.approval_status, "Live");
   assert.equal(c.coupon_end_date, "2026-02-04"); // sample data: coupons end 30 days after going live
   assert.equal(c.total_engagement, 887 + 11 + 372 + 4 + 258);
@@ -101,7 +101,7 @@ test("GET /campaigns returns the UI shape with computed fields", async () => {
   assert.equal(c.coupons_redeemed, 4); // ORDER COMPLETED / ORDER FEEDBACK DONE only
   assert.equal(c.comment_added, "Yes");
   assert.equal(c.ad_videos.length, 1);
-  assert.equal(c.editor_status, "1 of 1 ready"); // summed up over the ad videos
+  assert.equal(c.ad_videos_ready, "1 of 1 ready"); // summed up over the ad videos
   assert.equal(c.ad_videos[0].editor_status_history.at(-1).status, c.ad_videos[0].editor_status);
 });
 
@@ -304,14 +304,37 @@ test("ad videos: added by the lead after approval, own editor, own editor and pe
   assert.equal(res.body.ads_name, one.ads_name);
   assert.equal(res.body.perf_team_history.at(-1).ads_name, one.ads_name);
 
-  // reassigning hands the video over; the other videos are untouched
-  assert.equal((await as("lead").patch(`/ad-videos/${two.id}`, { editor_id: priya })).body.editor_assigned_to, "Priya Mehta");
+  // "Editor Changed": influencer lead only, hands the video over and the new editor starts again
+  const change = { workflow: "editor", status: "Editor Changed", new_editor_id: priya };
+  const karan = await userId("Karan Verma");
+  assert.equal((await as("lead").patch(`/ad-videos/${two.id}`, { editor_id: priya })).status, 400); // not through Edit
+  for (const who of ["editor", "editorLead", "perf"]) assert.equal((await step(who, two, change)).status, 403);
+  assert.equal((await step("lead", two, { ...change, comment: " " })).status, 400);
+  assert.equal((await step("lead", two, { ...change, new_editor_id: "" })).status, 400);
+  assert.equal((await step("lead", two, { ...change, new_editor_id: karan })).status, 400); // the same person
+  assert.equal((await step("lead", two, { ...change, new_editor_id: await userId("Perf Team") })).status, 400);
+  assert.equal((await step("lead", one, change)).status, 403); // Closed
+  assert.equal((await step("lead", three, change)).status, 403); // nobody to replace yet
+
+  // from every open stage, here Sent for approval: link and "Send to" are cleared, the lead cannot close it
+  await step("admin", two, { workflow: "editor", status: "WIP" });
+  await step("admin", two, { workflow: "editor", status: "Sent for approval", sent_to: editorLead, editor_output_url: "https://drive/old" });
+  res = await step("lead", two, change);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.editor_status, "Editor Changed");
+  assert.equal(res.body.editor_assigned_to, "Priya Mehta");
+  assert.equal(res.body.editor_output_url, "");
+  assert.equal(res.body.editor_approval_sent_to, "");
+  assert.equal(res.body.perf_team_status, null);
+  assert.equal(res.body.editor_status_history.at(-1).comment, "Karan Verma → Priya Mehta: x");
+  assert.ok(res.body.editor_status_history.some((h) => h.editor_output_url === "https://drive/old"));
+  assert.equal((await step("editorLead", two, { workflow: "editor", status: "Closed" })).status, 403);
   assert.equal((await step("editor", two, { workflow: "editor", status: "Dropped" })).body.perf_team_status, null);
   assert.equal((await step("admin", two, { workflow: "perf", status: "Live", per_live_date: "2026-12-05" })).status, 403);
 
   const campaign = (await as("admin").get(`/campaigns/${campaignId}`)).body;
-  assert.equal(campaign.editor_status, "1 of 2 ready");
-  assert.equal(campaign.perf_team_status, "1 of 2 live");
+  assert.equal(campaign.ad_videos_ready, "1 of 2 ready");
+  assert.equal(campaign.ad_videos_live, "1 of 2 live");
 });
 
 test("migration 0009: old editing data becomes Ad Video 1; 0010 removes the old columns", async () => {
@@ -538,7 +561,7 @@ test("Month / Year filters run on the server for /campaigns, /editing-go-live an
 });
 
 test("Pipeline Summary: one slim row per campaign; counts match /campaigns; since + sent back from histories", async () => {
-  const { STATUS_GROUPS, statusGroup } = await import("../../frontend/src/utils/workflows.js");
+  const { STATUS_GROUPS, statusGroup } = await import("../../shared/workflows.js");
   const api = as("admin");
   const full = (await api.get("/campaigns")).body;
   const rows = (await api.get("/pipeline-summary")).body;

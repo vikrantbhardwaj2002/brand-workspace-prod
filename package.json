@@ -11,6 +11,7 @@
     "deploy:all": "bash deploy-all.sh",
     "deploy": "npm --prefix frontend run deploy",
     "backend": "npm --prefix backend run dev",
+    "frontend:test": "npm --prefix frontend test",
     "backend:test": "npm --prefix backend test",
     "backend:migrate": "npm --prefix backend run migrate",
     "backend:reset-db": "npm --prefix backend run reset-db",
