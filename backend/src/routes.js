@@ -3,9 +3,10 @@
 import { createRouter, badRequest, created } from "./http.js";
 import { login, listUsersWithRoles } from "./services/users.js";
 import {
-  listCampaigns, getCampaign, createCampaign, updateCampaign, addCampaignActivity, toEditingGoLiveRow,
+  listCampaigns, getCampaign, createCampaign, updateCampaign, addCampaignActivity, listEditingGoLive,
   toPipelineSummaryRow, toPipelineDialogCampaign,
 } from "./services/campaigns.js";
+import { listAdVideos, createAdVideo, updateAdVideo, addAdVideoActivity } from "./services/adVideos.js";
 import {
   listAgencies, createAgency, updateAgency,
   listActiveServiceCatalog, listCategories, listAllServices, createCategory, createService,
@@ -43,18 +44,23 @@ export function buildRoutes() {
 
   // HOME (dashboard + Edit Campaign dialog + approval / status dialogs)
   r.get("/campaigns", ({ db, query }) => listCampaigns(db, query)); // ?years=&months= (Month / Year filter)
+  r.get("/campaigns/:id", ({ db, params }) => getCampaign(db, idParam(params.id)));
   r.patch("/campaigns/:id", ({ db, params, body, me }) => updateCampaign(db, idParam(params.id), body, me));
   r.post("/campaigns/:id/activities", ({ db, params, body, me }) => addCampaignActivity(db, idParam(params.id), body, me));
   r.get("/services", ({ db }) => listActiveServiceCatalog(db));
 
-  // EDITING & GO-LIVE (its own calls: only the columns it shows; only editor / perf activities)
-  r.get("/editing-go-live", async ({ db, query }) => (await listCampaigns(db, query)).map(toEditingGoLiveRow));
-  r.post("/editing-go-live/:id/activities", async ({ db, params, body, me }) =>
-    toEditingGoLiveRow(await addCampaignActivity(db, idParam(params.id), body, me, { allowedWorkflows: ["editor", "perf"] })));
+  // AD VIDEOS (Edit Campaign dialog; their editor / perf steps are also used by Editing & Go-Live and Pipeline Summary)
+  r.get("/campaigns/:id/ad-videos", ({ db, params }) => listAdVideos(db, idParam(params.id)));
+  r.post("/campaigns/:id/ad-videos", async ({ db, params, body, me }) => created(await createAdVideo(db, idParam(params.id), body, me)));
+  r.patch("/ad-videos/:id", ({ db, params, body, me }) => updateAdVideo(db, idParam(params.id), body, me));
+  r.post("/ad-videos/:id/activities", ({ db, params, body, me }) => addAdVideoActivity(db, idParam(params.id), body, me));
+
+  // EDITING & GO-LIVE (one row per ad video)
+  r.get("/editing-go-live", ({ db, query, me }) => listEditingGoLive(db, query, me));
 
   // PIPELINE SUMMARY (one slim row per campaign; the page filters and totals in the browser.
-  // /:id = one campaign's statuses + histories for the approval / editor / perf dialogs.
-  // Activities from those dialogs use the Home endpoints above.)
+  // /:id = one campaign's statuses + histories for the dialogs.
+  // Activities from those dialogs use the Home and Ad Videos endpoints above.)
   r.get("/pipeline-summary", async ({ db, query }) => (await listCampaigns(db, query)).map(toPipelineSummaryRow));
   r.get("/pipeline-summary/:id", async ({ db, params }) => toPipelineDialogCampaign(await getCampaign(db, idParam(params.id))));
 

@@ -1,11 +1,12 @@
 
 import React, { useEffect, useMemo, useState } from "react";
-import { WORKFLOWS, currentStage, nextStages, addActivity, isWorkflowOpen, isFinalStage } from "../utils/workflows";
+import { createPortal } from "react-dom";
+import { WORKFLOWS, currentStage, nextVideoStages, stageFieldsFor, addActivity, isWorkflowOpen, isFinalStage } from "../utils/workflows";
 import { toastError, toastSuccess } from "../utils/toast";
 import SendToField, { useSendTo } from "./SendToField";
 import { SortableTh, useTableSort } from "./SortableHeader";
 
-const displayDate = (value) => {
+export const displayDate = (value) => {
   if (!value) return "—";
   const date = new Date(`${value}T00:00:00`);
   return Number.isNaN(date.getTime())
@@ -31,7 +32,7 @@ const timestampLabel = (value) => {
       });
 };
 
-function statusBadgeClass(status) {
+export function statusBadgeClass(status) {
   switch (String(status ?? "").toLowerCase()) {
     case "live":
     case "closed":
@@ -71,6 +72,8 @@ export default function EditorStatusActivityDialog({
   // Click a column name to sort the activity list (unsorted = as saved).
   const historySort = useTableSort(history);
   const stage = currentStage(campaign, workflowKey);
+  // `campaign` is one ad video: it carries the editor / perf fields.
+  const title = `${campaign.influencer_name || "Influencer"}${campaign.video_no ? ` · Ad Video ${campaign.video_no}` : ""}`;
 
   const isPerfTeam = workflowKey === "perf";
   // Why the form is hidden: workflow not started yet (perf before editing is Closed),
@@ -79,11 +82,13 @@ export default function EditorStatusActivityDialog({
     ? WORKFLOWS[workflowKey].opensWhen.message
     : isFinalStage(campaign, workflowKey)
       ? `“${stage}” is final. No more changes can be made.`
-      : "No actions available for your role at this stage.";
+      : workflowKey === "editor" && !campaign.editor_assigned_to_id
+        ? "No editor is assigned yet. The influencer lead assigns one in Ad Videos on the Home page."
+        : "No actions available for you at this stage.";
 
   const options = useMemo(
-    () => nextStages(campaign, workflowKey, roles),
-    [campaign, workflowKey, roles]
+    () => nextVideoStages(campaign, workflowKey, user),
+    [campaign, workflowKey, user]
   );
 
   const [status, setStatus] = useState(options[0] ?? "");
@@ -93,7 +98,6 @@ export default function EditorStatusActivityDialog({
   const [outputUrl, setOutputUrl] = useState(
     config.urlKey ? campaign[config.urlKey] || "" : ""
   );
-  const [adsName, setAdsName] = useState(campaign.ads_name || "");
   const [comment, setComment] = useState("");
   const [error, setError] = useState(""); // form checks only; API results are shown as toasts
   const [saving, setSaving] = useState(false);
@@ -107,10 +111,6 @@ export default function EditorStatusActivityDialog({
   }, [options]);
 
   useEffect(() => {
-    setAdsName(campaign.ads_name || "");
-  }, [campaign.ads_name]);
-
-  useEffect(() => {
     const onKey = (event) => {
       if (event.key === "Escape" && !saving) onClose();
     };
@@ -119,8 +119,18 @@ export default function EditorStatusActivityDialog({
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose, saving]);
 
+  async function copyAdsName() {
+    try {
+      await navigator.clipboard.writeText(campaign.ads_name || "");
+      toastSuccess("Ads name copied.");
+    } catch {
+      toastError(null, "The ads name could not be copied. Select it and copy it by hand.");
+    }
+  }
+
   async function handleSubmit(event) {
     event.preventDefault();
+    event.stopPropagation(); // React events bubble through the portal: never submit the Edit Campaign form
     if (saving) return;
     setError("");
 
@@ -132,11 +142,6 @@ export default function EditorStatusActivityDialog({
 
     if (showUrlField) {
       extra[config.urlKey] = outputUrl.trim();
-    }
-
-    // Save Ads Name only for the Performance team workflow.
-    if (isPerfTeam) {
-      extra.ads_name = adsName.trim();
     }
 
     try {
@@ -176,15 +181,15 @@ export default function EditorStatusActivityDialog({
     }
   }
 
-  return (
+  // Drawn on <body>: this dialog can be opened from inside the Edit Campaign form.
+  return createPortal(
     <div
       className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/50 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={`${config.title} · ${
-        campaign.influencer_name || "Influencer"
-      }`}
+      aria-label={`${config.title} · ${title}`}
       onMouseDown={(event) => {
+        event.stopPropagation();
         if (event.target === event.currentTarget && !saving) onClose();
       }}
     >
@@ -192,7 +197,7 @@ export default function EditorStatusActivityDialog({
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div>
             <h2 className="m-0 text-[15px] font-extrabold text-slate-800">
-              {config.title} · {campaign.influencer_name || "Influencer"}
+              {config.title} · {title}
             </h2>
 
             <p className="mt-1.5 flex items-center gap-1.5 text-[10px] text-slate-500">
@@ -339,13 +344,21 @@ export default function EditorStatusActivityDialog({
                       <span className="text-[10px] font-bold text-slate-600">
                         Ads Name
                       </span>
-                      <input
-                        type="text"
-                        value={adsName}
-                        onChange={(e) => setAdsName(e.target.value)}
-                        placeholder="Enter ads name"
-                        className="h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
-                      />
+                      <span className="flex gap-2">
+                        <input
+                          readOnly
+                          value={campaign.ads_name || ""}
+                          className="h-[38px] min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-[11px] text-slate-600"
+                        />
+                        <button
+                          type="button"
+                          className="h-[38px] shrink-0 rounded-lg border border-slate-200 bg-white px-3 text-[10px] font-bold text-slate-600 hover:bg-slate-50"
+                          onClick={copyAdsName}
+                        >
+                          Copy
+                        </button>
+                      </span>
+                      <span className="text-[10px] text-slate-400">Use exactly this name in Meta: results are matched by it.</span>
                     </label>
                   )}
 
@@ -353,6 +366,7 @@ export default function EditorStatusActivityDialog({
                     <label className="flex flex-col gap-1.5">
                       <span className="text-[10px] font-bold text-slate-600">
                         {config.dateLabel}
+                        {stageFieldsFor(workflowKey, status).includes(config.dateKey) && <span className="text-rose-500"> *</span>}
                       </span>
                       <input
                         type="date"
@@ -367,6 +381,7 @@ export default function EditorStatusActivityDialog({
                     <label className="flex flex-col gap-1.5 sm:col-span-2">
                       <span className="text-[10px] font-bold text-slate-600">
                         {config.urlLabel}
+                        {stageFieldsFor(workflowKey, status).includes(config.urlKey) && <span className="text-rose-500"> *</span>}
                       </span>
                       <input
                         type="url"
@@ -429,6 +444,7 @@ export default function EditorStatusActivityDialog({
           </form>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

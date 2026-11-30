@@ -100,7 +100,9 @@ test("GET /campaigns returns the UI shape with computed fields", async () => {
   assert.equal(c.coupons_applied, 6); // sample orders in its period (one before Live Date is left out)
   assert.equal(c.coupons_redeemed, 4); // ORDER COMPLETED / ORDER FEEDBACK DONE only
   assert.equal(c.comment_added, "Yes");
-  assert.equal(c.editor_status_history.at(-1).status, c.editor_status);
+  assert.equal(c.ad_videos.length, 1);
+  assert.equal(c.editor_status, "1 of 1 ready"); // summed up over the ad videos
+  assert.equal(c.ad_videos[0].editor_status_history.at(-1).status, c.ad_videos[0].editor_status);
 });
 
 test("POST /campaigns: POC = signed-in user, every status Pending with a matching first history row", async () => {
@@ -115,15 +117,9 @@ test("POST /campaigns: POC = signed-in user, every status Pending with a matchin
   assert.equal(body.coupon_end_date, ""); // never filled automatically
   assert.equal(body.total_cost, 1200);
   assert.ok(!("campaign_status" in body), "campaign_status was removed (Locked = approval Approved)");
-  for (const [statusKey, historyKey] of [["approval_status", "approval_history"], ["editor_status", "editor_status_history"]]) {
-    assert.equal(body[statusKey], "Pending");
-    assert.equal(body[historyKey].length, 1);
-    assert.equal(body[historyKey][0].status, "Pending");
-    assert.equal(body[historyKey][0].user, "Workspace Admin");
-  }
-  // perf does not exist until editor status is Closed
-  assert.equal(body.perf_team_status, null);
-  assert.deepEqual(body.perf_team_history, []);
+  assert.equal(body.approval_status, "Pending");
+  assert.deepEqual(body.approval_history.map((h) => [h.status, h.user]), [["Pending", "Workspace Admin"]]);
+  assert.deepEqual(body.ad_videos, []); // added by the influencer lead after approval
 });
 
 test("POST /campaigns: validation errors", async () => {
@@ -200,14 +196,12 @@ test("a coupon code can be reused once the earlier campaign's coupon has ended",
 test("PATCH /campaigns/:id edits fields but never workflow statuses", async () => {
   const api = as("admin");
   const before = (await api.get("/campaigns")).body.find((x) => x.id === 1002);
-  const res = await api.patch("/campaigns/1002", { ...before, city: "Pune", editor_assigned_to: "Karan Verma", approval_status: "Approved", approval_history: [] });
+  const res = await api.patch("/campaigns/1002", { ...before, city: "Pune", approval_status: "Approved", approval_history: [] });
   assert.equal(res.status, 200);
   assert.equal(res.body.city, "Pune");
-  assert.equal(res.body.editor_assigned_to, "Karan Verma");
   assert.equal(res.body.approval_status, before.approval_status);
   assert.equal(res.body.approval_history.length, before.approval_history.length);
   assert.equal(res.body.modified_by, "Workspace Admin");
-  assert.equal((await api.patch("/campaigns/1002", { editor_assigned_to: "Ghost" })).status, 400);
   assert.equal((await api.patch("/campaigns/9999", { city: "X" })).status, 404);
 });
 
@@ -256,101 +250,100 @@ test("activities follow the workflow rules and keep status = last history row", 
   assert.equal(res.status, 200);
   assert.equal(res.body.approval_status, "Dropped");
 
-  // Editor flow with output URL
-  res = await as("editor").post(path, { workflow: "editor", status: "WIP", comment: "Editing", editor_output_url: "https://drive/x" });
-  assert.equal(res.body.editor_status, "WIP");
-  assert.equal(res.body.editor_output_url, "https://drive/x");
+  // Editor / perf steps are not campaign steps any more
+  assert.equal((await as("admin").post(path, { workflow: "editor", status: "WIP", comment: "x" })).status, 400);
+});
 
-  // Perf is blocked until editor status is Closed — for the perf team and for admin
-  for (const who of ["perf", "admin"]) {
-    const blocked = await as(who).post(path, { workflow: "perf", status: "Live", comment: "too early", per_live_date: "2026-12-05" });
-    assert.equal(blocked.status, 403);
-    assert.match(blocked.body.error?.message ?? JSON.stringify(blocked.body), /editor status is Closed/);
-  }
-  assert.equal((await as("perf").get("/editing-go-live")).body.find((c) => c.id === created.id).perf_team_status, null);
+// A new campaign approved by the influencer lead.
+async function approvedCampaign(name) {
+  const id = (await as("admin").post("/campaigns", { influencer_name: name, date: "2026-11-01" })).body.id;
+  const leadId = (await as("admin").get("/users/roles")).body.find((u) => u.name === "Influencer Lead").user_id;
+  await as("admin").post(`/campaigns/${id}/activities`, { workflow: "approval", status: "Sent for approval", comment: "x", sent_to: leadId });
+  assert.equal((await as("lead").post(`/campaigns/${id}/activities`, { workflow: "approval", status: "Approved", comment: "x" })).status, 200);
+  return id;
+}
+const userId = async (name) => (await as("admin").get("/users/roles")).body.find((u) => u.name === name).user_id;
 
-  // Editor → Sent for approval → Closed: perf starts at "Pending" with one history row by the editor lead
-  const editorLeadId = (await as("admin").get("/users/roles")).body.find((u) => u.name === "Editor Lead").user_id;
-  res = await as("editor").post(path, { workflow: "editor", status: "Sent for approval", comment: "Cut ready", sent_to: editorLeadId });
-  assert.equal(res.body.perf_team_status, null);
-  res = await as("editorLead").post(path, { workflow: "editor", status: "Closed", comment: "Approved cut" });
-  assert.equal(res.status, 200);
-  assert.equal(res.body.editor_status, "Closed");
+test("ad videos: added by the lead after approval, own editor, own editor and perf workflow", async () => {
+  const pending = (await as("admin").post("/campaigns", { influencer_name: "Not Approved" })).body.id;
+  assert.equal((await as("lead").post(`/campaigns/${pending}/ad-videos`, {})).status, 400);
+
+  const campaignId = await approvedCampaign("Flow Videos");
+  const listPath = `/campaigns/${campaignId}/ad-videos`;
+  const priya = await userId("Priya Mehta");
+  assert.equal((await as("editor").post(listPath, {})).status, 403);
+  assert.equal((await as("lead").post(listPath, { editor_id: await userId("Perf Team") })).status, 400);
+  const one = (await as("lead").post(listPath, { note: "15 sec", editor_id: priya })).body;
+  const two = (await as("lead").post(listPath, { editor_id: await userId("Karan Verma") })).body;
+  const three = (await as("lead").post(listPath, {})).body;
+  assert.deepEqual([one, two, three].map((v) => v.video_no), [1, 2, 3]);
+  assert.equal(one.ads_name, `FlowVideos_${campaignId}_AV1`);
+  const step = (who, video, body) => as(who).post(`/ad-videos/${video.id}/activities`, { comment: "x", ...body });
+
+  // only the assigned editor; a video without an editor cannot move
+  assert.equal((await step("editor", two, { workflow: "editor", status: "WIP" })).status, 403);
+  assert.equal((await step("admin", three, { workflow: "editor", status: "WIP" })).status, 403);
+  assert.equal((await step("perf", one, { workflow: "perf", status: "Live", per_live_date: "2026-12-05" })).status, 403);
+
+  assert.equal((await step("editor", one, { workflow: "editor", status: "WIP" })).body.editor_status, "WIP");
+  const editorLead = await userId("Editor Lead");
+  const send = { workflow: "editor", status: "Sent for approval", sent_to: editorLead };
+  assert.equal((await step("editor", one, send)).status, 400); // output URL required
+  assert.equal((await step("editor", one, { ...send, sent_to: priya, editor_output_url: "https://drive/x" })).status, 400); // an editor cannot review
+  assert.equal((await step("editor", one, { ...send, editor_output_url: "https://drive/x" })).body.editor_approval_sent_to, "Editor Lead");
+  let res = await step("editorLead", one, { workflow: "editor", status: "Closed", sent_to: priya });
+  assert.equal(res.body.editor_approval_sent_to, "Editor Lead"); // other stages ignore sent_to
+  assert.equal(res.body.editor_status_history.at(-1).sent_to, "");
   assert.equal(res.body.perf_team_status, "Pending");
-  assert.equal(res.body.perf_team_history.length, 1);
-  assert.equal(res.body.perf_team_history[0].status, "Pending");
-  assert.equal(res.body.perf_team_history[0].user, "Editor Lead");
-  assert.equal(res.body.perf_team_history[0].comment, "Editing closed – ready for perf team");
+  assert.deepEqual(res.body.perf_team_history.map((h) => h.status), ["Pending"]);
+  assert.equal((await as("lead").patch(`/ad-videos/${one.id}`, { note: "late" })).status, 400); // Closed
 
-  // Perf flow with live date + ads name (now allowed)
-  res = await as("perf").post(path, { workflow: "perf", status: "Live", comment: "Live now", per_live_date: "2026-12-05", ads_name: "Ad A" });
-  assert.equal(res.body.perf_team_status, "Live");
-  assert.equal(res.body.per_live_date, "2026-12-05");
-  assert.equal(res.body.ads_name, "Ad A");
-  assert.equal(res.body.perf_team_history.at(-1).ads_name, "Ad A");
+  assert.equal((await step("perf", one, { workflow: "perf", status: "Live" })).status, 400); // live date required
+  assert.equal((await step("perf", one, { workflow: "perf", status: "Live", per_live_date: "5 Dec" })).status, 400);
+  res = await step("perf", one, { workflow: "perf", status: "Live", per_live_date: "2026-12-05", ads_name: "ignored" });
+  assert.equal(res.body.ads_name, one.ads_name);
+  assert.equal(res.body.perf_team_history.at(-1).ads_name, one.ads_name);
 
-  // Unknown workflow / bad date
-  assert.equal((await as("admin").post(path, { workflow: "nope", status: "x", comment: "x" })).status, 400);
-  assert.equal((await as("perf").post(path, { workflow: "perf", status: "Dropped", comment: "x", per_live_date: "5 Dec" })).status, 400);
+  // reassigning hands the video over; the other videos are untouched
+  assert.equal((await as("lead").patch(`/ad-videos/${two.id}`, { editor_id: priya })).body.editor_assigned_to, "Priya Mehta");
+  assert.equal((await step("editor", two, { workflow: "editor", status: "Dropped" })).body.perf_team_status, null);
+  assert.equal((await step("admin", two, { workflow: "perf", status: "Live", per_live_date: "2026-12-05" })).status, 403);
 
-  // Perf Dropped is final: no more perf changes
-  res = await as("perf").post(path, { workflow: "perf", status: "Dropped", comment: "Stopped ads" });
-  assert.equal(res.body.perf_team_status, "Dropped");
-  assert.equal((await as("admin").post(path, { workflow: "perf", status: "Pending", comment: "x" })).status, 403);
+  const campaign = (await as("admin").get(`/campaigns/${campaignId}`)).body;
+  assert.equal(campaign.editor_status, "1 of 2 ready");
+  assert.equal(campaign.perf_team_status, "1 of 2 live");
 });
 
-test("editor Dropped: perf never starts and stays blocked", async () => {
-  const created = (await as("admin").post("/campaigns", { influencer_name: "Dropped Edit" })).body;
-  const path = `/editing-go-live/${created.id}/activities`;
-  let res = await as("editor").post(path, { workflow: "editor", status: "Dropped", comment: "Influencer backed out" });
-  assert.equal(res.status, 200);
-  assert.equal(res.body.editor_status, "Dropped");
-  assert.equal(res.body.perf_team_status, null);
-  assert.deepEqual(res.body.perf_team_history, []);
-  for (const who of ["perf", "admin"]) {
-    assert.equal((await as(who).post(path, { workflow: "perf", status: "Live", comment: "x" })).status, 403);
-  }
-});
-
-test("migrate: perf_team_status allows NULL; untouched perf of campaigns whose editing is not Closed is cleared", () => {
-  const db = openDatabase(":memory:").raw; // migrate works on the synchronous database
-  const notNull = () => db.prepare("PRAGMA table_info(influencer_campaigns)").all().find((c) => c.name === "perf_team_status").notnull;
-  const perfOf = (id) => db.prepare("SELECT perf_team_status AS s FROM influencer_campaigns WHERE id = ?").get(id).s;
-  const historyOf = (id) => db.prepare("SELECT COUNT(*) AS n FROM perf_team_history WHERE campaign_id = ?").get(id).n;
-
-  // Turn the table back into the old shape: perf_team_status NOT NULL DEFAULT 'Pending', filled everywhere
-  const createSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'influencer_campaigns'").get().sql;
-  db.exec("PRAGMA foreign_keys = OFF");
-  db.exec("UPDATE influencer_campaigns SET perf_team_status = 'Pending' WHERE perf_team_status IS NULL");
-  db.exec(createSql
-    .replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?influencer_campaigns/i, "CREATE TABLE old_campaigns")
-    .replace(/perf_team_status\s+TEXT,/, "perf_team_status TEXT NOT NULL DEFAULT 'Pending',"));
-  db.exec("INSERT INTO old_campaigns SELECT * FROM influencer_campaigns");
-  db.exec("DROP TABLE influencer_campaigns");
-  db.exec("ALTER TABLE old_campaigns RENAME TO influencer_campaigns");
+test("migration 0009: old editing data becomes Ad Video 1; 0010 removes the old columns", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { applyMigrations } = await import("../src/db/migrations.js");
+  const fs = await import("node:fs");
+  const dir = new URL("../migrations/", import.meta.url);
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort().map((name) => ({ name, sql: fs.readFileSync(new URL(name, dir), "utf8") }));
+  const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
-  assert.equal(notNull(), 1);
+  applyMigrations(db, files.filter((f) => f.name < "0009"));
+  db.exec(`INSERT INTO users (id, name, email, created_at, modified_at) VALUES (1, 'Ed', 'ed@x', 't', 't')`);
+  const add = db.prepare(`INSERT INTO influencer_campaigns (id, influencer_name, ads_name, editor_assigned_to, editor_status, editor_assigned_to_remarks, created_at, modified_at)
+    VALUES (?, ?, ?, ?, ?, ?, 't', 't')`);
+  add.run(1, "A One", "Same", 1, "Closed", "note");
+  add.run(2, "B Two", "same", 1, "WIP", "");
+  add.run(3, "C Three", "", null, "Pending", ""); // nothing done: no ad video
+  db.exec("INSERT INTO meta_ads_performance (campaign_id, spends, created_at, modified_at) VALUES (2, 10, 't', 't')");
+  db.exec("INSERT INTO editor_status_history (campaign_id, status, created_at, modified_at) VALUES (1, 'Closed', 't', 't'), (3, 'Pending', 't', 't')");
+  applyMigrations(db, files);
 
-  // Old automatic perf rows: one campaign untouched, one whose perf already moved to Rejected
-  const [untouched, moved] = db.prepare("SELECT id FROM influencer_campaigns WHERE editor_status <> 'Closed' ORDER BY id").all().map((r) => r.id);
-  const addPerf = db.prepare("INSERT INTO perf_team_history (campaign_id, status, remarks, created_at, modified_at) VALUES (?, ?, '', '2026-01-01', '2026-01-01')");
-  addPerf.run(untouched, "Pending");
-  addPerf.run(moved, "Pending");
-  addPerf.run(moved, "Rejected");
-  db.prepare("UPDATE influencer_campaigns SET perf_team_status = 'Rejected' WHERE id = ?").run(moved);
-  const liveBefore = db.prepare("SELECT COUNT(*) AS n FROM influencer_campaigns WHERE perf_team_status = 'Live'").get().n;
-
-  migrate(db);
-  assert.equal(notNull(), 0);
-  assert.equal(perfOf(untouched), null);
-  assert.equal(historyOf(untouched), 0);
-  assert.equal(perfOf(moved), "Rejected"); // already moved: left as it is
-  assert.equal(historyOf(moved), 2);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM influencer_campaigns WHERE perf_team_status = 'Live'").get().n, liveBefore);
-  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
-
-  migrate(db); // running again changes nothing
-  assert.equal(perfOf(moved), "Rejected");
+  const videos = db.prepare("SELECT campaign_id, video_no, note, ads_name, remarks FROM ad_videos ORDER BY campaign_id").all().map((r) => ({ ...r }));
+  assert.deepEqual(videos, [
+    { campaign_id: 1, video_no: 1, note: "note", ads_name: "Same", remarks: "" },
+    { campaign_id: 2, video_no: 1, note: "", ads_name: "BTwo_2_AV1", remarks: "Old ads name: same" },
+  ]);
+  assert.equal(db.prepare("SELECT ads_name FROM meta_ads_performance").get().ads_name, "BTwo_2_AV1");
+  assert.deepEqual(db.prepare("SELECT ad_video_id FROM editor_status_history ORDER BY campaign_id").all().map((r) => r.ad_video_id !== null), [true, false]);
+  const cols = db.prepare("PRAGMA table_info(influencer_campaigns)").all().map((c) => c.name);
+  for (const old of ["editor_assigned_to", "editor_status", "editor_approval_sent_to", "perf_team_status", "ads_name", "per_live_date"]) assert.ok(!cols.includes(old), old);
+  migrate(db); // the legacy fixes must not add them back
+  assert.ok(!db.prepare("PRAGMA table_info(influencer_campaigns)").all().some((c) => c.name === "editor_approval_sent_to"));
 });
 
 test("migrate: drops the old campaign_status column; Approved + Live campaigns move to approval Live", () => {
@@ -398,22 +391,6 @@ test("Send to: required for Sent for approval, must have the stage role, saved o
   assert.equal(res.body.approval_sent_to_id, idOf("Influencer Lead"));
   assert.equal(res.body.approval_history.at(-1).sent_to, "Influencer Lead");
   assert.equal(res.body.approval_history[0].sent_to, "");
-
-  // editor review goes to an editor lead and is stored apart from editor_assigned_to
-  await as("admin").post(path, { workflow: "editor", status: "WIP", comment: "start" });
-  res = await as("admin").post(path, { workflow: "editor", status: "Sent for approval", comment: "cut ready", sent_to: idOf("Priya Mehta") });
-  assert.equal(res.status, 400, "an editor cannot review");
-  res = await as("admin").post(path, { workflow: "editor", status: "Sent for approval", comment: "cut ready", sent_to: idOf("Editor Lead") });
-  assert.equal(res.status, 200);
-  assert.equal(res.body.editor_approval_sent_to, "Editor Lead");
-  assert.equal(res.body.editor_assigned_to, "");
-  assert.equal(res.body.editor_status_history.at(-1).sent_to, "Editor Lead");
-
-  // other stages ignore sent_to
-  res = await as("admin").post(path, { workflow: "editor", status: "Closed", comment: "done", sent_to: idOf("Priya Mehta") });
-  assert.equal(res.status, 200);
-  assert.equal(res.body.editor_approval_sent_to, "Editor Lead");
-  assert.equal(res.body.editor_status_history.at(-1).sent_to, "");
 });
 
 test("an older database gets the new sent_to columns added on start", async () => {
@@ -430,17 +407,15 @@ test("an older database gets the new sent_to columns added on start", async () =
   assert.ok(cols("editor_status_history").includes("sent_to"));
 });
 
-test("Editing & Go-Live: own GET with page columns, activities limited to editor / perf", async () => {
+test("Editing & Go-Live: one row per ad video; an editor sees only their own", async () => {
   const rows = (await as("admin").get("/editing-go-live")).body;
   assert.ok(rows.length >= 7);
   assert.equal(rows[0].influencer_fee, undefined);
   assert.ok("editor_status_history" in rows[0]);
-  const target = rows.find((r) => r.editor_status === "Pending" && r.editor_assigned_to);
-  assert.equal((await as("admin").post(`/editing-go-live/${target.id}/activities`, { workflow: "approval", status: "Dropped", comment: "x" })).status, 400);
-  const res = await as("admin").post(`/editing-go-live/${target.id}/activities`, { workflow: "editor", status: "WIP", comment: "start" });
-  assert.equal(res.status, 200);
-  assert.equal(res.body.editor_status, "WIP");
-  assert.equal(res.body.influencer_fee, undefined);
+  assert.ok("video_no" in rows[0] && "ads_name" in rows[0]);
+  const priya = await userId("Priya Mehta");
+  const own = (await as("editor").get("/editing-go-live")).body;
+  assert.ok(own.length > 0 && own.every((r) => r.editor_assigned_to_id === priya)); // an editor sees only their own
 });
 
 test("agencies: create, duplicate name → 409, update", async () => {
@@ -554,7 +529,7 @@ test("Month / Year filters run on the server for /campaigns, /editing-go-live an
   assert.deepEqual(ids(await api.get("/campaigns?years=2025")).filter((id) => id === iso.id), [iso.id]);
   assert.ok(!ids(await api.get("/campaigns?years=2025")).includes(1001));
   assert.ok(ids(await api.get("/campaigns?years=2024,2025&months=3")).includes(named.id)); // "March 2024" read as 2024-03
-  assert.ok(ids(await api.get("/editing-go-live?year=2025&month=3")).includes(iso.id));
+  assert.ok((await api.get("/editing-go-live?year=2025&month=7")).body.every((r) => r.date === "Jul-2025" || r.date.startsWith("2025-07")));
   assert.ok(ids(await api.get("/pipeline-summary?years=2024")).includes(named.id));
   assert.ok((await api.get("/campaigns")).body.length >= 9); // no filter = all
 
@@ -589,28 +564,30 @@ test("Pipeline Summary: one slim row per campaign; counts match /campaigns; sinc
     const row = rows.find((r) => r.id === c.id);
     assert.equal(row.amount, c.total_cost);
     assert.equal(row.approval_status, c.approval_status);
-    assert.equal(row.perf_team_status, c.perf_team_status);
+    assert.deepEqual(row.ad_videos.map((v) => v.perf_team_status), c.ad_videos.map((v) => v.perf_team_status));
     assert.equal(row.approval_sent_back, c.approval_history.filter((h) => h.status === "Changes Requested").length);
     assert.equal(row.approval_since, c.approval_history.at(-1)?.created_at ?? c.created_at);
   }
 
   // editor: Sent for approval → WIP counts as sent back; WIP since = that step
   const editorLead = (await api.get("/users/roles")).body.find((u) => u.roles.includes("editor_lead"));
-  const created = (await api.post("/campaigns", { influencer_name: "Pipeline Test", date: "2026-11-01" })).body;
-  await api.post(`/campaigns/${created.id}/activities`, { workflow: "editor", status: "WIP", comment: "start" });
-  await api.post(`/campaigns/${created.id}/activities`, { workflow: "editor", status: "Sent for approval", comment: "done", sent_to: editorLead.user_id });
-  const back = await api.post(`/campaigns/${created.id}/activities`, { workflow: "editor", status: "WIP", comment: "redo" });
+  const campaignId = await approvedCampaign("Pipeline Test");
+  const video = (await api.post(`/campaigns/${campaignId}/ad-videos`, { editor_id: await userId("Priya Mehta") })).body;
+  const path = `/ad-videos/${video.id}/activities`;
+  await api.post(path, { workflow: "editor", status: "WIP", comment: "start" });
+  await api.post(path, { workflow: "editor", status: "Sent for approval", comment: "done", sent_to: editorLead.user_id, editor_output_url: "https://drive/x" });
+  const back = await api.post(path, { workflow: "editor", status: "WIP", comment: "redo" });
   assert.equal(back.status, 200);
-  const row = (await api.get("/pipeline-summary")).body.find((r) => r.id === created.id);
-  assert.equal(row.editor_status, "WIP");
-  assert.equal(row.editor_sent_back, 1);
-  assert.equal(row.editor_since, back.body.editor_status_history.at(-1).created_at);
+  const row = (await api.get("/pipeline-summary")).body.find((r) => r.id === campaignId);
+  assert.equal(row.ad_videos[0].editor_status, "WIP");
+  assert.equal(row.ad_videos[0].editor_sent_back, 1);
+  assert.equal(row.ad_videos[0].editor_since, back.body.editor_status_history.at(-1).created_at);
   assert.equal(row.dropped_after_approval, false);
 
   // dialog data for one campaign: histories, but still no personal fields
-  const one = await api.get(`/pipeline-summary/${created.id}`);
+  const one = await api.get(`/pipeline-summary/${campaignId}`);
   assert.equal(one.status, 200);
-  assert.equal(one.body.editor_status_history.length, 4);
+  assert.equal(one.body.ad_videos[0].editor_status_history.length, 4);
   assert.equal(one.body.mobile, undefined);
   assert.equal((await api.get("/pipeline-summary/999999")).status, 404);
 });

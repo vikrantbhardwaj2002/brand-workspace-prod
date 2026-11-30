@@ -89,7 +89,9 @@ the frontend shows `message` in the red toast.
 | | `POST /campaigns/:id/activities` | `{ workflow, status, comment, …extras }` → `Campaign` |
 | | `GET /services` | → active `{ id, category, service_name, is_active }[]` |
 | Editing & Go-Live | `GET /editing-go-live` | → rows with only the columns that page shows |
-| | `POST /editing-go-live/:id/activities` | same as above, `workflow` must be `editor` or `perf` → row |
+| Ad Videos | `GET` / `POST /campaigns/:id/ad-videos` | list · add `{ note, editor_id }` (influencer lead or admin, after approval) |
+| | `PATCH /ad-videos/:id` | `{ note, editor_id }` until editing is Closed / Dropped |
+| | `POST /ad-videos/:id/activities` | `{ workflow: "editor" or "perf", status, comment, …extras }` → ad video |
 | Pipeline Summary | `GET /pipeline-summary` | → one slim row per campaign: statuses, "Send to" names, editor, amount, since date and times sent back per workflow, approved date, dropped after approval. No histories or personal fields |
 | | `GET /pipeline-summary/:id` | → one campaign's statuses + histories for the approval / editor / perf dialogs (no personal fields) |
 | Influencer Performance | `GET /influencer-performance/coupons?year=&month=` | → campaigns with a Live Date and coupon code: total_cost, coupons_applied, coupons_redeemed, cancelled_orders, and coupons_applied split by days after the Live Date: orders_0_7, orders_8_14, orders_15_30, orders_31_plus (year/month filter the Live Date) |
@@ -148,10 +150,8 @@ npx wrangler d1 execute brand-workspace --remote --file=d1-import.sql
 
 **Create campaign** (`POST /campaigns`, `services/campaigns.js → createCampaign`)
 - Influencer Name required. POC = the signed-in user (the form's value is ignored).
-- Approval and editor: insert the first `Pending` row into `approval_history` and
-  `editor_status_history` **and** set `approval_status`, `editor_status` on the campaign — in one
-  transaction. Perf team gets **nothing yet**: `perf_team_status` stays `NULL` with no
-  `perf_team_history` until editor status is Closed (see below).
+- Approval: insert the first `Pending` row into `approval_history` **and** set `approval_status` — in one
+  transaction. A new campaign has no ad videos.
 - `coupon_end_date` is never filled automatically (see **Coupon codes**). Audit fields = now / signed-in user.
 
 **Edit campaign** (`PATCH /campaigns/:id`)
@@ -171,7 +171,9 @@ npx wrangler d1 execute brand-workspace --remote --file=d1-import.sql
      (`live_date` YYYY-MM-DD; the coupon rules are checked again with the new Live Date).
 3. One transaction: insert the history row (who = signed-in user, comment → `remarks`) and set the
    campaign's status column — so the status always equals the last history row.
-   Editor steps also save `editor_output_url`; perf steps save `per_live_date` and `ads_name`.
+   Editor and perf steps run on an **ad video** (`services/adVideos.js`): its own editor, statuses and history.
+   `ads_name` is generated and links the video to its `meta_ads_performance` rows.
+   Editor steps also save `editor_output_url`; perf steps save `per_live_date`.
 4. Same transaction: editor → **Closed** starts perf — `perf_team_status = 'Pending'` plus its first
    `perf_team_history` row (by the same user, "Editing closed – ready for perf team").
    Editor → **Dropped** starts nothing: perf stays `NULL` and blocked for good.
@@ -223,7 +225,8 @@ The UI works with names; the tables store foreign keys. `services/lookups.js` co
 |---|---|
 | `category` + `services` | `service_id` (category comes from the service) |
 | `agency_source` (`"Direct"` = none) | `agency_id` (NULL = Direct) |
-| `poc`, `editor_assigned_to` (`"Unassigned"` = none) | `poc_user_id`, `editor_assigned_to` → `users.id` |
+| `poc` | `poc_user_id` → `users.id` |
+| ad video `editor_id` (null = unassigned), `editor_assigned_to` (name) | `ad_videos.editor_id` → `users.id` |
 | `created_by`, `modified_by`, history `user` | audit columns → `users.id` |
 | `comment_added` `"Yes"`/`"No"` | `comment_added` 1 / 0 |
 
@@ -276,6 +279,8 @@ backend/
   src/db/sampleScenarios.js  campaigns 1008+ with their orders / ads, built from short definitions to cover every scenario
                              (all workflow states, coupon periods and reuse, order edge cases, insight lags and Top 5 ties)
   src/services/campaigns.js  campaign + workflow business logic
+  src/services/adVideos.js   ad videos: add, assign editor, editor / perf workflow
+  src/services/shared.js     helpers used by campaigns.js and adVideos.js
   src/services/masters.js    agencies, categories & services
   src/services/performance.js  Influencer Performance reports (coupons, Meta Ads)
   src/services/lookups.js    name → id conversions

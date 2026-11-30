@@ -9,6 +9,9 @@
 //   Editor     not assigned · Pending · WIP · Sent for approval · Changes Requested ·
 //              Closed (once after changes) · Dropped (→ perf "Not applicable")
 //   Perf       waiting for editing · Pending · Live · Rejected · Rejected → Pending again · Live → Dropped
+//   Ad Videos  see EXTRA_AD_VIDEOS: 0 to 4 videos per campaign, each with its own editor and statuses ·
+//              all live · some ready · all dropped · dropped video left out of the count · unassigned ·
+//              editor changed before and during the work · sent back by the lead · ad live before the post
 //   Coupons    no coupon (every campaign without a Live Date) · default end (Live + 30) · long period · open
 //              (no Coupon End Date) · code reused after the first campaign ended (MEHER100) ·
 //              live with no orders yet · live this month
@@ -181,15 +184,26 @@ function approvalHistory(def, start) {
 // Editor steps, starting the day the editor was assigned.
 function editorHistory(def, start) {
   const [editor, status] = def.editor;
-  const h = [step("System import", "Pending", at(start, "09:00"), "Imported from sheet", { editor_output_url: "" })];
+  const added = def.addedLater ? ["Influencer Lead", "Ad video added"] : ["System import", "Imported from sheet"];
+  const h = [step(added[0], "Pending", at(start, "09:00"), added[1], { editor_output_url: "", ...(def.firstEditor !== undefined ? { editor: def.firstEditor } : {}) })];
+  // `firstEditor` did not keep the video: the lead gave it to somebody else, before or after the work started.
+  const reassigned = (status, time) => step("Influencer Lead", status, at(addDays(start, status === "WIP" ? 1 : 0), time),
+    `Editor: ${def.firstEditor || "Unassigned"} → ${editor}`, { editor_output_url: "" });
+  if (def.firstEditor !== undefined && !def.reassignedDuringWork) h.push(reassigned("Pending", "12:00"));
   if (!editor || status === "Pending") return h;
   const output = `https://drive.google.com/file/d/edit-${def.id}/view`;
   let day = addDays(start, 1);
-  h.push(step(editor, "WIP", at(day, "12:30"), "Started editing the reel", { editor_output_url: "" }));
+  h.push(step(def.reassignedDuringWork ? def.firstEditor : editor, "WIP", at(day, "12:30"), "Started editing the reel",
+    { editor_output_url: "", ...(def.reassignedDuringWork ? { editor: def.firstEditor } : {}) }));
+  if (def.reassignedDuringWork) h.push(reassigned("WIP", "15:00"));
   if (status === "WIP") return h;
   if (status === "Dropped") return [...h, step("Editor Lead", "Dropped", at(addDays(day, 1), "17:00"), "Raw footage unusable", { editor_output_url: "" })];
   day = addDays(day, 1);
   h.push(step(editor, "Sent for approval", at(day, "16:00"), "First cut ready for review", { editor_output_url: output, sent_to: "Editor Lead" }));
+  if (def.leadSentBack) { // the lead moves it straight back to WIP (counts as sent back)
+    h.push(step("Editor Lead", "WIP", at(day, "18:00"), "Logo is missing at the end", { editor_output_url: output }));
+    h.push(step(editor, "Sent for approval", at(day, "20:00"), "Logo added", { editor_output_url: output, sent_to: "Editor Lead" }));
+  }
   if (status === "Sent for approval") return h;
   if (status === "Changes Requested" || def.editorChanges) {
     h.push(step("Editor Lead", "Changes Requested", at(day, "18:30"), "Colour grade is too warm", { editor_output_url: output }));
@@ -204,7 +218,7 @@ function editorHistory(def, start) {
 // Perf steps, from the day editing closed. Returns [history, per_live_date].
 function perfHistory(def, closedDay) {
   if (!def.perf) return [[], ""];
-  const ads = `YM_${def.name.split(" ")[0]}_${def.service.replace(/[^A-Za-z0-9]+/g, "")}`;
+  const ads = def.adsName ?? `YM_${def.name.split(" ")[0]}_${def.service.replace(/[^A-Za-z0-9]+/g, "")}_${def.id}`;
   const h = [step("Editor Lead", "Pending", at(closedDay, "11:15"), "Editing closed – ready for perf team", { per_live_date: "", ads_name: "" })];
   const liveDay = addDays(closedDay, 3);
   const live = () => step("Perf Team", "Live", at(liveDay), "Ads live on Meta", { per_live_date: liveDay, ads_name: ads });
@@ -298,6 +312,72 @@ function campaignOrders(def) {
   return rows;
 }
 
+// ── Ad videos ───────────────────────────────────────────────────────────────
+// Ad Video 1 of a campaign comes from its DEFS `editor` / `perf` (no editor = no Ad Video 1). These are
+// added on top, in order. start = the day the lead added it; status / perf as in DEFS (perf only when Closed).
+const EXTRA_AD_VIDEOS = {
+  // 1 live, 1 being edited, 1 without an editor
+  1009: [{ note: "15 sec", editor: "Priya Mehta", status: "WIP", start: "2026-11-20" },
+         { note: "10 sec hook", editor: "", status: "Pending", start: "2026-11-24" }],
+  // every ad video is live, three different editors
+  1013: [{ note: "15 sec", editor: "Karan Verma", status: "Closed", perf: "Live", start: "2026-01-05" },
+         { note: "Hindi voice-over", editor: "Priya Mehta", status: "Closed", perf: "Live", start: "2026-01-20" }],
+  // rejected ad that is pending again · sent back by the editor lead, waiting for approval again
+  1015: [{ note: "Square format", editor: "Aarav Sharma", status: "Closed", perf: "Rejected → Pending", start: "2026-03-02" },
+         { note: "Story format", editor: "Karan Verma", status: "Sent for approval", leadSentBack: true, start: "2026-11-21" }],
+  // closed after changes, ad not live yet · long note
+  1016: [{ note: "Second edit", editor: "Aarav Sharma", status: "Closed", editorChanges: 1, perf: "Pending", start: "2026-11-18" },
+         { note: "Use the first three seconds of the raw reel as the hook, keep the price on screen until the end, add Hindi captions, remove the background music and finish with the app download screen.",
+           editor: "Priya Mehta", status: "Pending", start: "2026-11-25" }],
+  // one campaign, four ad videos: Live (Ad Video 1), Live, Dropped, Rejected
+  1018: [{ note: "Female audience", editor: "Priya Mehta", status: "Closed", perf: "Live", start: "2026-06-01" },
+         { note: "Male audience", editor: "Aarav Sharma", status: "Closed", perf: "Dropped", start: "2026-06-10" },
+         { note: "Offer first", editor: "Karan Verma", status: "Closed", perf: "Rejected", start: "2026-07-01" }],
+  // a dropped video is left out of the count: "1 of 1 ready"
+  1019: [{ note: "Teaser", editor: "Karan Verma", status: "Dropped", start: "2026-06-15" }],
+  // the first ad was stopped, a new ad video replaced it
+  1020: [{ note: "Replacement cut", editor: "Priya Mehta", status: "Closed", perf: "Live", start: "2026-07-20" }],
+  // every ad video dropped: shows "Dropped"
+  1024: [{ note: "Second try", editor: "Priya Mehta", status: "Dropped", start: "2026-10-05" }],
+  // one waiting for the lead (Ad Video 1), one not started
+  1026: [{ note: "6 sec bumper", editor: "Karan Verma", status: "Pending", start: "2026-11-22" }],
+  // editor changed before the work started · changed while the work was going on · assigned later
+  1027: [{ note: "15 sec", editor: "Priya Mehta", firstEditor: "Karan Verma", status: "Pending", start: "2026-11-23" },
+         { note: "10 sec", editor: "Aarav Sharma", firstEditor: "Priya Mehta", reassignedDuringWork: true, status: "WIP", start: "2026-11-23" },
+         { note: "Reel cover", editor: "Karan Verma", firstEditor: "", status: "WIP", start: "2026-11-24" }],
+  // approved, ad videos added, nobody assigned yet (needs the influencer lead). 1031 is approved with no ad videos.
+  1035: [{ note: "15 sec", editor: "", status: "Pending", start: "2026-11-12" },
+         { note: "", editor: "", status: "Pending", start: "2026-11-26" }],
+  // approved but the post is not live: one ad is ready, one is already running (no Meta results yet)
+  1037: [{ note: "Ready early", editor: "Priya Mehta", status: "Closed", perf: "Pending", start: "2026-11-10" },
+         { note: "Live before the post", editor: "Aarav Sharma", status: "Closed", perf: "Live", start: "2026-11-14" }],
+};
+
+function buildExtraVideos(def) {
+  const firstNo = def.editor[0] ? 2 : 1;
+  return (EXTRA_AD_VIDEOS[def.id] ?? []).map((video, i) => {
+    const no = firstNo + i;
+    const adsName = `${def.name.replace(/[^\p{L}\p{N}]+/gu, "")}_${def.id}_AV${no}`; // as the server generates it
+    const history = editorHistory({ ...video, id: `${def.id}-${no}`, editor: [video.editor, video.status], addedLater: true }, video.start);
+    const closed = history.find((e) => e.status === "Closed");
+    const [perf, liveDate] = closed ? perfHistory({ ...video, adsName }, closed.created_at.slice(0, 10)) : [[], ""];
+    return {
+      video_no: no,
+      created_at: at(video.start, "09:00"),
+      editor_assigned_to: video.editor,
+      editor_assigned_date: !video.editor ? "" : video.reassignedDuringWork ? addDays(video.start, 1) : video.start,
+      editor_assigned_to_remarks: video.note,
+      editor_status: video.status,
+      editor_output_url: history.map((e) => e.editor_output_url).filter(Boolean).at(-1) ?? "",
+      perf_team_status: perf.at(-1)?.status ?? null,
+      ads_name: adsName,
+      per_live_date: liveDate,
+      editor_status_history: history,
+      perf_team_history: perf,
+    };
+  });
+}
+
 // ── Build the campaigns ─────────────────────────────────────────────────────
 function buildCampaign(def) {
   const isLive = Boolean(def.live);
@@ -363,7 +443,7 @@ function buildCampaign(def) {
     editor_assigned_date: assigned ? editorStart : "",
     editor_assigned_to_remarks: assigned && def.id % 3 === 0 ? "Priority edit – brand launch" : "",
     editor_status: editorStatus,
-    editor_output_url: closed ? closed.editor_output_url : "",
+    editor_output_url: editor_status_history.map((e) => e.editor_output_url).filter(Boolean).at(-1) ?? "",
     perf_team_status: perfStatus, // null until editing is Closed
     per_live_date,
     created_at: at(start, "09:00"),
@@ -373,6 +453,7 @@ function buildCampaign(def) {
     approval_history,
     editor_status_history,
     perf_team_history,
+    extra_ad_videos: buildExtraVideos(def),
   };
 }
 
@@ -389,10 +470,14 @@ export const scenarioOrders = [
 const FUNNELS = ["TOF", "MOF", "BOF"];
 const LOCATIONS = ["Delhi NCR", "Mumbai", "Bengaluru", "Pan India", "Tier 2 cities"];
 const FORMATS = ["Reel", "Story", "Carousel", "Video"];
-export const scenarioMetaAds = scenarioCampaigns
+const adResults = scenarioCampaigns
+  .flatMap((c) => [
+    { id: c.id, per_live_date: c.per_live_date, ads_name: c.ads_name, seed: c.id + 900 },
+    ...c.extra_ad_videos.map((v) => ({ id: c.id, per_live_date: v.per_live_date, ads_name: v.ads_name, seed: c.id * 10 + v.video_no })),
+  ])
   .filter((c) => c.per_live_date)
   .flatMap((c) => {
-    const rand = seeded(c.id + 900);
+    const rand = seeded(c.seed);
     const value = (min, max, digits = 2) => Number((min + rand() * (max - min)).toFixed(digits));
     return [0, 1, 2]
       .map((k) => monthEnd(c.per_live_date, k))
@@ -400,6 +485,7 @@ export const scenarioMetaAds = scenarioCampaigns
       .flatMap((report_date, k) => ["Android", "iOS"].slice(0, c.id % 2 === 0 ? 2 : 1).map((platform) => ({
         platform,
         campaign_id: c.id,
+        ads_name: c.ads_name,
         perf_live_date: c.per_live_date,
         report_date,
         funnel: FUNNELS[(c.id + k) % 3],
@@ -418,6 +504,15 @@ export const scenarioMetaAds = scenarioCampaigns
         vtr100: value(5, 16, 1),
       })));
   });
+
+// Name matching: a name in small letters still matches; a name changed in Meta matches no ad video
+// (the report shows the row without an ad video).
+const sampleAd = adResults.find((r) => r.campaign_id === 1018);
+export const scenarioMetaAds = [
+  ...adResults,
+  { ...sampleAd, ads_name: sampleAd.ads_name.toLowerCase(), report_date: "2026-09-30", spends: 11000 },
+  { ...sampleAd, ads_name: `${sampleAd.ads_name} - Copy`, report_date: "2026-09-30", spends: 9000 },
+];
 
 // ── Masters ─────────────────────────────────────────────────────────────────
 export const scenarioAgencies = [

@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { getCampaigns, getViews, updateCampaign, addCampaignActivity, saveViews, getCurrentUser } from "../utils/api";
+import { getCampaigns, getCampaign, getViews, updateCampaign, addCampaignActivity, saveViews, getCurrentUser } from "../utils/api";
 import CampaignFilters from "../components/CampaignFilters";
 import CampaignTable from "../components/CampaignTable";
 import CampaignEditDialog from "../components/CampaignEditDialog";
+import AdVideosDialog from "../components/AdVideosDialog";
 import ApprovalDialog from "../components/ApprovalDialog";
-import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
-import { STATUS_DIALOG_CONFIG, lockedLabel } from "../utils/workflows";
 import ViewConfiguration from "../components/ViewConfiguration";
 import { toastError } from "../utils/toast";
 
@@ -44,11 +43,6 @@ const getMetricById = (id) => viewApi().getMetricById?.(id) || null;
 const calculateMetric = (c, m) => viewApi().calculateMetric?.(c, m) || '—';
 const getActiveView = () => viewApi().getActiveView?.() || { name: 'Default View', value: [] };
 const currentApproval = (c) => viewApi().currentApproval?.(c) || '';
-// Editor counts as assigned only if the name is filled and not 'Unassigned'.
-const editorAssigned = (c) => { const v = String(c.editor_assigned_to ?? '').trim(); return v !== '' && v.toLowerCase() !== 'unassigned'; };
-// "Waiting for editing" / "Not applicable" while perf has not started; '' once editor status is Closed (workflows.js).
-const perfLocked = (c) => window.__INFLUENCER_DASHBOARD_API__.lockedLabel?.(c, 'perf') || '';
-
 // ---- filters ----
 const filterOptions=[
  ['category','category','All categories'],['poc','poc','All POCs'],
@@ -199,13 +193,18 @@ function renderCell(id,c,index){
  if(id==='follower_count')return c[id]!==''&&c[id]!=null?escapeHtml(fmtFollowers(c[id])):'—';
  if(id==='ad_rights_days')return c[id]!==''&&c[id]!=null?escapeHtml(c[id])+' days':'—';
  if(id==='comment_added')return c[id]?\`<span class="tag \${String(c[id]).toLowerCase()==='yes'?'status-live':''}">\${escapeHtml(c[id])}</span>\`:'—';
- if((id==='editor_assigned_to'||id==='editor_status')&&!editorAssigned(c))return '';
- if(id==='editor_assigned_to')return \`<button class="approval-trigger" type="button" data-status="editor:\${index}"><span class="tag editor-badge">\${escapeHtml(c[id]||'Add status')}</span></button>\`;
- if(id==='editor_status')return \`<button class="approval-trigger" type="button" data-status="editor:\${index}"><span class="tag \${pipelineClass(c[id])}">\${escapeHtml(c[id]||'Add status')}</span></button>\`;
- // Perf starts only when editor status is Closed: until then a grey, non-clickable label.
- if(id==='perf_team_status'&&perfLocked(c))return \`<span class="tag" style="opacity:.6">\${escapeHtml(perfLocked(c))}</span>\`;
- if(id==='per_live_date'&&perfLocked(c))return '—';
- if(id==='perf_team_status')return \`<button class="approval-trigger" type="button" data-status="perf:\${index}"><span class="tag \${pipelineClass(c[id])}">\${escapeHtml(c[id]||'—')}</span></button>\`;
+ // Editor / perf columns sum up the campaign's ad videos ("2 of 3 ready"); a click opens only its Ad Videos.
+ if(id==='editor_assigned_to'||id==='editor_status'||id==='perf_team_status'){
+  const videos=c.ad_videos||[];
+  if(!videos.length)return id!=='perf_team_status'?'<button class="approval-trigger" type="button" data-videos="'+index+'" title="Open ad videos"><span class="tag" style="opacity:.6">No ad videos</span></button>':'—';
+  const text=id==='editor_assigned_to'?(c[id]||'Unassigned'):c[id];
+  return \`<button class="approval-trigger" type="button" data-videos="\${index}" title="Open ad videos"><span class="tag \${id==='editor_assigned_to'?'editor-badge':''}">\${escapeHtml(text||'—')}</span></button>\`;
+ }
+ if(id==='per_live_date'||id==='editor_assigned_date')return dateLabel(c[id]);
+ if(id==='editor_output_url'){
+  const urls=(c.ad_videos||[]).filter(v=>v.editor_output_url);
+  return urls.length?urls.map(v=>\`<a class="date-link" href="\${escapeHtml(v.editor_output_url)}" target="_blank" rel="noopener noreferrer">Ad Video \${v.video_no} ↗</a>\`).join('<br>'):'—';
+ }
  if(id==='profile_url'||id==='video_link')return c[id]?\`<a class="date-link" href="\${escapeHtml(c[id])}" target="_blank" rel="noopener noreferrer">Open ↗</a>\`:'—';
  const metric=getMetricById(id);if(metric)return calculateMetric(c,metric);
  return c[id]!==''&&c[id]!=null?escapeHtml(c[id]):'—';
@@ -223,9 +222,6 @@ function sortValue(id,c){
  // Campaign Date is "2026-11-24" or "Jan-2026": sort both by year, month, then day.
  if(id==='date'){const p=dateYM(c.date);return p.year?p.year+'-'+p.month+'-'+(String(c.date).slice(8,10)||'00'):(c.date||null);}
  if(id==='category_services')return (c.category||'')+' '+(c.services||'');
- if((id==='editor_assigned_to'||id==='editor_status')&&!editorAssigned(c))return '';
- if(id==='perf_team_status'&&perfLocked(c))return perfLocked(c);
- if(id==='per_live_date'&&perfLocked(c))return '';
  const metric=getMetricById(id);
  if(metric){const value=viewApi().calculateFormula?.(c,metric.formula);return Number.isFinite(value)?value:null;}
  const value=c[id];
@@ -320,13 +316,14 @@ function openEditor(index){
 
 // ---- approval dialog is owned by <ApprovalDialog> (React); row click just opens it ----
 function openApproval(index){const record=campaigns[index];if(!record)return;window.dispatchEvent(new CustomEvent('brand-workspace:open-approval',{detail:{campaign:{...record},index}}));}
-function openStatus(index,type){const record=campaigns[index];if(!record)return;window.dispatchEvent(new CustomEvent('brand-workspace:open-status',{detail:{campaign:{...record},index,type}}));}
+// ---- ad videos dialog is owned by <AdVideosDialog> (React) ----
+function openVideos(index){const record=campaigns[index];if(!record)return;window.dispatchEvent(new CustomEvent('brand-workspace:open-ad-videos',{detail:{campaign:{...record}}}));}
 
 // ---- row clicks ----
 $('campaignRows').addEventListener('click',e=>{
+ const videos=e.target.closest('[data-videos]');if(videos){openVideos(Number(videos.dataset.videos));return;}
  const edit=e.target.closest('[data-edit]');if(edit){openEditor(Number(edit.dataset.edit));return;}
  const approval=e.target.closest('[data-approval]');if(approval){openApproval(Number(approval.dataset.approval));return;}
- const stat=e.target.closest('[data-status]');if(stat){const[type,idx]=stat.dataset.status.split(':');openStatus(Number(idx),type);}
 });
 
 // ---- external events ----
@@ -349,7 +346,7 @@ export default function Home() {
   const [editCampaign, setEditCampaign] = useState(null);
   const [editCampaignIndex, setEditCampaignIndex] = useState(null);
   const [currentUser, setCurrentUser] = useState(null);
-  const [statusDialog, setStatusDialog] = useState(null); // { campaign, index, type }
+  const [videosCampaign, setVideosCampaign] = useState(null); // campaign whose Ad Videos dialog is open
   const [approvalCampaign, setApprovalCampaign] = useState(null);
   const [approvalIndex, setApprovalIndex] = useState(null);
 
@@ -379,12 +376,10 @@ export default function Home() {
     };
     window.addEventListener("brand-workspace:open-approval", handleOpenApproval);
 
-    const handleOpenStatus = (event) => {
-      const { campaign, index, type } = event.detail || {};
-      if (!campaign || !type) return;
-      setStatusDialog({ campaign: { ...campaign }, index: Number.isInteger(index) ? index : null, type });
+    const handleOpenVideos = (event) => {
+      if (event.detail?.campaign) setVideosCampaign(event.detail.campaign);
     };
-    window.addEventListener("brand-workspace:open-status", handleOpenStatus);
+    window.addEventListener("brand-workspace:open-ad-videos", handleOpenVideos);
 
     // Month / Year changed in the filters: load that period from the server, then let the script redraw.
     // The array is replaced in place, so the script's `campaigns` and row indexes stay valid.
@@ -414,7 +409,7 @@ export default function Home() {
 
         setCurrentUser(me);
         window.__INFLUENCER_DASHBOARD_DATA__ = { campaigns, views, user: me };
-        window.__INFLUENCER_DASHBOARD_API__ = { updateCampaign, saveViews, lockedLabel };
+        window.__INFLUENCER_DASHBOARD_API__ = { updateCampaign, saveViews };
 
         // Let ViewConfiguration hydrate from window globals before the script runs.
         window.dispatchEvent(new CustomEvent("brand-workspace:data-ready"));
@@ -452,7 +447,7 @@ export default function Home() {
       cancelled = true;
       window.removeEventListener("brand-workspace:edit-campaign", handleEditCampaign);
       window.removeEventListener("brand-workspace:open-approval", handleOpenApproval);
-      window.removeEventListener("brand-workspace:open-status", handleOpenStatus);
+      window.removeEventListener("brand-workspace:open-ad-videos", handleOpenVideos);
       window.removeEventListener("brand-workspace:date-filter", handleDateFilter);
       trackedDocumentListeners.forEach(([type, listener, options]) => document.removeEventListener(type, listener, options));
       trackedWindowListeners.forEach(([type, listener, options]) => window.removeEventListener(type, listener, options));
@@ -469,21 +464,21 @@ export default function Home() {
 
   const closeApproval = () => { setApprovalCampaign(null); setApprovalIndex(null); };
 
-  const closeStatus = () => setStatusDialog(null);
-
-  // Status / approval dialogs send one new step: { status, comment, ...extras }.
-  // The API appends the history row and sets the status together, then returns the saved campaign.
-  const handleStatusActivity = async (activity) => {
-    if (!statusDialog || statusDialog.index === null || statusDialog.index === undefined) return;
-    const index = statusDialog.index;
-    const localCampaigns = window.__INFLUENCER_DASHBOARD_DATA__?.campaigns;
-    const base = (Array.isArray(localCampaigns) && localCampaigns[index]) || statusDialog.campaign;
-    const saved = await addCampaignActivity(base.id, statusDialog.type, activity);
-    if (Array.isArray(localCampaigns)) localCampaigns[index] = saved;
-    setStatusDialog((prev) => (prev ? { ...prev, campaign: saved } : prev)); // refresh history
-    window.dispatchEvent(new CustomEvent("brand-workspace:campaign-updated", {
-      detail: { campaign: saved, index },
-    }));
+  // An ad video was added or changed in the Ad Videos dialog (already saved): refresh its table row.
+  const handleAdVideosChanged = async () => {
+    const campaignId = videosCampaign?.id;
+    if (campaignId == null) return;
+    try {
+      const fresh = await getCampaign(campaignId);
+      const localCampaigns = window.__INFLUENCER_DASHBOARD_DATA__?.campaigns;
+      const index = Array.isArray(localCampaigns) ? localCampaigns.findIndex((c) => c.id === campaignId) : -1;
+      if (index < 0) return;
+      localCampaigns[index] = fresh;
+      window.dispatchEvent(new CustomEvent("brand-workspace:campaign-updated", { detail: { campaign: fresh, index } }));
+    } catch {
+      // The video is saved; only the table row behind the dialog could not be refreshed.
+      toastError(null, "Saved, but the table could not be refreshed. Reload the page.");
+    }
   };
 
   // `activity` already carries any stage fields (e.g. "Live" → live_date + video_link);
@@ -557,6 +552,14 @@ export default function Home() {
             onClose={closeEditDialog}
             onSave={handleSaveCampaign}
           />
+          {videosCampaign && (
+            <AdVideosDialog
+              campaign={videosCampaign}
+              user={currentUser}
+              onClose={() => setVideosCampaign(null)}
+              onChanged={handleAdVideosChanged}
+            />
+          )}
           {approvalCampaign && (
             <ApprovalDialog
               campaign={approvalCampaign}
@@ -565,17 +568,6 @@ export default function Home() {
               onAddActivity={handleApprovalActivity}
             />
           )}
-          {statusDialog && (
-            <EditorStatusActivityDialog
-              campaign={statusDialog.campaign}
-              config={STATUS_DIALOG_CONFIG[statusDialog.type]}
-              workflowKey={statusDialog.type}
-              user={currentUser}
-              onClose={closeStatus}
-              onAdd={handleStatusActivity}
-            />
-          )}
-
           <div ref={scriptHostRef} aria-hidden="true" />
         </main>
       </div>

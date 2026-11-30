@@ -3,6 +3,7 @@ import {
   getPipelineSummary,
   getPipelineCampaign,
   addCampaignActivity,
+  addAdVideoActivity,
 } from "../utils/api";
 import { useAuth } from "../context/AuthContext";
 import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
@@ -16,6 +17,7 @@ import {
   isLive,
   isAdsLive,
   inApprovalPipeline,
+  adVideoCounts,
 } from "../utils/workflows";
 import ApprovalDialog from "../components/ApprovalDialog";
 import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
@@ -41,6 +43,26 @@ const EDITOR_GROUPS = STATUS_GROUPS.editor;
 const approvalGroupOf = (r) => statusGroup(r, "approval");
 const editorGroupOf = (r) => statusGroup(r, "editor");
 
+// A campaign's ad videos as rows of their own: the campaign's fields plus that video's editor / perf fields.
+// They have no `ad_videos`, so the shared helpers read the video's own statuses.
+const videoRows = (r) => (r.ad_videos ?? []).map(({ id, ...video }) => {
+  const { ad_videos: _videos, ...campaign } = r;
+  return { ...campaign, ...video, id: `${r.id}-AV${video.video_no}`, campaign_id: r.id, video_id: id };
+});
+const hasEditor = (r) => (r.ad_videos ? r.ad_videos.some((v) => v.editor_assigned_to) : Boolean(r.editor_assigned_to));
+const editorLabel = (r) => {
+  if (!r.ad_videos) return r.editor_status;
+  if (!r.ad_videos.length) return "";
+  const { total, ready } = adVideoCounts(r.ad_videos);
+  return total ? `${ready} of ${total} ready` : "Dropped";
+};
+const perfLabel = (r) => {
+  if (!r.ad_videos) return r.perf_team_status;
+  if (!r.ad_videos.length) return "";
+  const { total, live } = adVideoCounts(r.ad_videos);
+  return total ? `${live} of ${total} live` : "Dropped";
+};
+
 // Blank values get their own bucket so every table's Total row still equals Profiles submitted.
 const categoryOf = (r) => r.category || "Uncategorised";
 const pocOf = (r) => r.poc || "No POC";
@@ -59,12 +81,6 @@ function daysSince(value) {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   return Math.max(0, Math.round((today - start) / 86400000));
 }
-
-const laterOf = (a, b) => {
-  if (!a) return b;
-  if (!b) return a;
-  return new Date(a) > new Date(b) ? a : b;
-};
 
 const dateLabel = (value) => {
   if (!value) return "—";
@@ -129,7 +145,7 @@ function summarize(rows) {
     if (isApproved(r)) {
       s.approved += 1;
       s.approvedAmount += amount;
-      if (r.editor_assigned_to) s.editorAssigned += 1;
+      if (hasEditor(r)) s.editorAssigned += 1;
     }
     if (isLive(r)) { s.live += 1; s.liveAmount += amount; }
     if (isAdsLive(r)) s.adsLive += 1;
@@ -163,27 +179,28 @@ function needsActionItems(rows) {
       add(r, { stage: "Approved · not live", actor: pocOf(r), since: r.approved_date || r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" });
     }
 
-    if (isApproved(r) && !r.editor_assigned_to) {
-      add(r, { stage: "No editor assigned", actor: ROLE_LABEL.editor_lead, actorRole: "editor_lead", since: r.approved_date || r.approval_since, sentBack: 0, dialog: "editor" });
-    }
-
-    const e = r.editor_status;
-    if (r.editor_assigned_to) {
-      if (e === "Pending" || e === "WIP" || e === "Changes Requested") {
-        add(r, { stage: `Editor · ${e}`, actor: r.editor_assigned_to, since: r.editor_since, sentBack: r.editor_sent_back, dialog: "editor" });
+    // Each ad video waits on its own person. A campaign without ad videos needs nothing here.
+    for (const v of videoRows(r)) {
+      const name = `Ad Video ${v.video_no}`;
+      const addVideo = (item) => add(v, { ...item, label: name });
+      const e = v.editor_status;
+      if (e !== "Closed" && e !== "Dropped" && !v.editor_assigned_to) {
+        addVideo({ stage: "No editor assigned", actor: ROLE_LABEL.influencer_lead, actorRole: "influencer_lead", since: v.editor_since, sentBack: 0, dialog: "editor" });
+      } else if (e === "Pending" || e === "WIP" || e === "Changes Requested") {
+        addVideo({ stage: `Editor · ${e}`, actor: v.editor_assigned_to, since: v.editor_since, sentBack: v.editor_sent_back, dialog: "editor" });
       } else if (e === "Sent for approval") {
-        add(r, r.editor_approval_sent_to
-          ? { stage: "Editor · Sent for approval", actor: r.editor_approval_sent_to, since: r.editor_since, sentBack: r.editor_sent_back, dialog: "editor" }
-          : { stage: "Editor · Sent for approval", actor: ROLE_LABEL.editor_lead, actorRole: "editor_lead", since: r.editor_since, sentBack: r.editor_sent_back, dialog: "editor" });
+        addVideo(v.editor_approval_sent_to
+          ? { stage: "Editor · Sent for approval", actor: v.editor_approval_sent_to, since: v.editor_since, sentBack: v.editor_sent_back, dialog: "editor" }
+          : { stage: "Editor · Sent for approval", actor: ROLE_LABEL.editor_lead, actorRole: "editor_lead", since: v.editor_since, sentBack: v.editor_sent_back, dialog: "editor" });
       }
-    }
 
-    // Perf exists only after editor status is Closed (perf_team_status is empty before that).
-    const p = r.perf_team_status;
-    if (p === "Rejected" && e === "Closed") {
-      add(r, { stage: "Perf · Rejected", actor: ROLE_LABEL.perf_team, actorRole: "perf_team", since: r.perf_since, sentBack: r.perf_sent_back, dialog: "perf" });
-    } else if (a === "Live" && e === "Closed" && p === "Pending") {
-      add(r, { stage: "Ready for ads", actor: ROLE_LABEL.perf_team, actorRole: "perf_team", since: laterOf(r.approval_since, r.editor_since), sentBack: r.perf_sent_back, dialog: "perf" });
+      // Perf exists only after editor status is Closed. It does not wait for the influencer's post to be live.
+      const p = v.perf_team_status;
+      if (p === "Rejected" && e === "Closed") {
+        addVideo({ stage: "Perf · Rejected", actor: ROLE_LABEL.perf_team, actorRole: "perf_team", since: v.perf_since, sentBack: v.perf_sent_back, dialog: "perf" });
+      } else if (e === "Closed" && p === "Pending") {
+        addVideo({ stage: "Ready for ads", actor: ROLE_LABEL.perf_team, actorRole: "perf_team", since: v.perf_since, sentBack: v.perf_sent_back, dialog: "perf" });
+      }
     }
   }
   return items;
@@ -509,6 +526,8 @@ function ProfilesDialog({ title, rows, onClose }) {
       return year ? `${year}-${month}-${String(r.date).slice(8, 10) || "00"}` : r.date;
     }
     if (key === "amount") return r.amount === "" || r.amount == null ? null : Number(r.amount);
+    if (key === "editor_status") return editorLabel(r);
+    if (key === "perf_team_status") return perfLabel(r);
     return r[key];
   });
   const pager = usePagination(sortedRows, (r) => r.id);
@@ -530,7 +549,7 @@ function ProfilesDialog({ title, rows, onClose }) {
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div>
             <h2 className="m-0 text-[15px] font-extrabold text-ink-800">{title}</h2>
-            <div className="mt-1 text-[11px] text-slate-500">{rows.length} profile{rows.length === 1 ? "" : "s"}</div>
+            <div className="mt-1 text-[11px] text-slate-500">{rows.length} {rows[0]?.video_no ? "ad video" : "profile"}{rows.length === 1 ? "" : "s"}</div>
           </div>
           <button type="button" className={ghostButton} onClick={onClose}>Close</button>
         </div>
@@ -551,20 +570,20 @@ function ProfilesDialog({ title, rows, onClose }) {
             <tbody>
               {pager.pageRows.map((r) => (
                 <tr key={r.id} className="even:bg-slate-50/80 hover:bg-brand-50/50">
-                  <td className="px-2 py-2 font-semibold text-ink-800">{r.influencer_name}</td>
+                  <td className="px-2 py-2 font-semibold text-ink-800">{r.influencer_name}{r.video_no ? ` · Ad Video ${r.video_no}` : ""}</td>
                   <td className="px-2 py-2 text-slate-600">{r.date || "—"}</td>
                   <td className="px-2 py-2 text-slate-600">{categoryOf(r)}</td>
                   <td className="px-2 py-2 text-slate-600">{pocOf(r)}</td>
                   <td className="px-2 py-2"><Badge status={r.approval_status} /></td>
-                  <td className="px-2 py-2"><Badge status={r.editor_status} /></td>
-                  <td className="px-2 py-2"><Badge status={r.perf_team_status} /></td>
+                  <td className="px-2 py-2"><Badge status={editorLabel(r)} /></td>
+                  <td className="px-2 py-2"><Badge status={perfLabel(r)} /></td>
                   <td className="px-2 py-2 text-slate-700">{money(r.amount)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <Pagination pager={pager} label="profiles" />
+        <Pagination pager={pager} label={rows[0]?.video_no ? "ad videos" : "profiles"} />
       </div>
     </div>
   );
@@ -615,11 +634,11 @@ const POC_COLUMNS = [
   approvalColumn("waiting_live"),
   approvalColumn("live"),
   {
-    key: "editorAssigned", label: "Editor assigned", tip: "Of the Approved + Live profiles, how many have an editor.",
-    value: (s) => s.editorAssigned, filter: (r) => isApproved(r) && Boolean(r.editor_assigned_to),
+    key: "editorAssigned", label: "Editor assigned", tip: "Of the Approved + Live profiles, how many have an editor on at least one ad video.",
+    value: (s) => s.editorAssigned, filter: (r) => isApproved(r) && hasEditor(r),
   },
   {
-    key: "adsLive", label: "Ads live", tip: "Perf status = Live. Always a subset of Live.",
+    key: "adsLive", label: "Ads live", tip: "Profiles with at least one ad video whose perf status is Live.",
     value: (s) => s.adsLive, filter: (r) => isAdsLive(r),
   },
   approvalColumn("rejected"),
@@ -629,14 +648,14 @@ const POC_COLUMNS = [
 ];
 
 const adsLiveColumn = {
-  key: "adsLive", label: "Ads live", tip: "Perf status = Live. Always a subset of Live.",
+  key: "adsLive", label: "Ads live", tip: "Profiles with at least one ad video whose perf status is Live.",
   value: (s) => s.adsLive, filter: (r) => isAdsLive(r),
 };
 const CATEGORY_CHART_COLUMNS = [approvalColumn("live"), livePctColumn, approvedCostColumn, liveCostColumn];
 const POC_CHART_COLUMNS = [approvalColumn("live"), livePctColumn, adsLiveColumn, approvedCostColumn, liveCostColumn];
 
 const EDITOR_COLUMNS = [
-  { key: "submitted", label: "Assigned", tip: "Campaigns assigned to this editor.", value: (s) => s.submitted, filter: () => true },
+  { key: "submitted", label: "Assigned", tip: "Ad videos assigned to this editor.", value: (s) => s.submitted, filter: () => true },
   ...EDITOR_GROUPS.map((g) => ({
     key: g.key, label: g.label, tip: g.tip,
     value: (s) => s.editor[g.key], filter: (r) => editorGroupOf(r) === g.key,
@@ -779,7 +798,7 @@ export default function PipelineSummary() {
 
   const categoryGroups = useMemo(() => groupBy(filtered, categoryOf), [filtered]);
   const pocGroups = useMemo(() => groupBy(filtered, pocOf), [filtered]);
-  const editorGroups = useMemo(() => groupBy(filtered.filter((r) => r.editor_assigned_to), (r) => r.editor_assigned_to), [filtered]);
+  const editorGroups = useMemo(() => groupBy(filtered.flatMap(videoRows).filter((r) => r.editor_assigned_to), (r) => r.editor_assigned_to), [filtered]);
 
   const openDrill = useCallback((title, list) => setDrill({ title, rows: list }), []);
 
@@ -790,8 +809,8 @@ export default function PipelineSummary() {
 
   async function openDialog(item) {
     try {
-      const campaign = await getPipelineCampaign(item.row.id);
-      setDialog({ type: item.dialog, campaign });
+      const campaign = await getPipelineCampaign(item.row.campaign_id ?? item.row.id);
+      setDialog({ type: item.dialog, campaign, videoId: item.row.video_id ?? null });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Campaign could not be opened.");
     }
@@ -809,17 +828,19 @@ export default function PipelineSummary() {
 
   async function addStatusActivity(activity) {
     const id = dialog.campaign.id;
-    await addCampaignActivity(id, dialog.type, activity);
+    await addAdVideoActivity(dialog.videoId, dialog.type, activity);
     const fresh = await getPipelineCampaign(id);
     setDialog((d) => (d ? { ...d, campaign: fresh } : d));
     load();
   }
 
+  const dialogVideo = dialog?.videoId ? dialog.campaign.ad_videos.find((v) => v.id === dialog.videoId) : null;
+
   const exportNeedsAction = () =>
     downloadCsv(
       "needs-action.csv",
-      ["Profile", "POC", "Stage", "Waiting on", "Waiting since", "Days waiting", "Times sent back"],
-      itemsSort.sortedRows.map((i) => [i.row.influencer_name, pocOf(i.row), i.stage, i.actor, dateLabel(i.since), i.days ?? "", i.sentBack])
+      ["Profile", "Ad Video", "POC", "Stage", "Waiting on", "Waiting since", "Days waiting", "Times sent back"],
+      itemsSort.sortedRows.map((i) => [i.row.influencer_name, i.row.video_no ?? "", pocOf(i.row), i.stage, i.actor, dateLabel(i.since), i.days ?? "", i.sentBack])
     );
 
   const delta = (key) => {
@@ -941,7 +962,7 @@ export default function PipelineSummary() {
       <BreakdownPanel
         className="mb-4"
         title="Editors"
-        subtitle="Each bar is one editor: its length is campaigns assigned, its segments the editing stages."
+        subtitle="Each bar is one editor: its length is ad videos assigned, its segments the editing stages."
         firstLabel="Editor"
         groups={editorGroups}
         tableColumns={EDITOR_COLUMNS}
@@ -1009,7 +1030,7 @@ export default function PipelineSummary() {
                     >
                       <td className="px-3 py-2">
                         <div className="font-semibold text-ink-800">{i.row.influencer_name}</div>
-                        <div className="text-[10px] text-slate-400">POC · {pocOf(i.row)}</div>
+                        <div className="text-[10px] text-slate-400">{i.label ? `${i.label} · ` : ""}POC · {pocOf(i.row)}</div>
                       </td>
                       <td className="px-3 py-2">
                         <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-semibold ring-1 ${toneOf(i).soft}`}>{i.stage}</span>
@@ -1043,9 +1064,9 @@ export default function PipelineSummary() {
           onAddActivity={addApprovalActivity}
         />
       )}
-      {dialog && dialog.type !== "approval" && (
+      {dialogVideo && (
         <EditorStatusActivityDialog
-          campaign={dialog.campaign}
+          campaign={dialogVideo}
           config={STATUS_DIALOG_CONFIG[dialog.type]}
           workflowKey={dialog.type}
           user={user}

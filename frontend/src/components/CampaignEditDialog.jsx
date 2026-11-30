@@ -3,7 +3,8 @@ import useServiceCatalog from "../hooks/useServiceCatalog";
 import { toastError, toastSuccess } from "../utils/toast";
 
 // All styles are scoped to this dialog so dashboard-wide button/table styles cannot override it.
-const dialogStyles = `
+// AdVideosDialog uses the same ones.
+export const dialogStyles = `
 .bw-edit-backdrop{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(20,27,43,.48)}
 .bw-edit-dialog{width:min(1040px,100%);height:min(92dvh,1000px);max-height:92dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden;border:1px solid #e6e3f0;border-radius:15px;background:#fff;box-shadow:0 24px 80px rgba(12,22,45,.25);color:#2b2640;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 .bw-edit-dialog *{box-sizing:border-box}
@@ -67,7 +68,6 @@ const STATIC_OPTIONS = {
   influencer_tier: ["Nano", "Mid", "Micro", "Macro", "Mega"],
   agency_source: ["Direct", "Blue Jelly", "Dot7media", "Blubox"],
   comment_added: ["Yes", "No"],
-  editor_assigned_to: ["Unassigned", "Aarav Sharma", "Priya Mehta", "Karan Verma"],
 };
 
 const GROUPS = [
@@ -82,7 +82,7 @@ const GROUPS = [
   },
   {
     title: "Campaign Details",
-    fields: ["live_date", "video_link", "editor_assigned_to", "editor_assigned_to_remarks", "ad_code", "ad_rights_days", "coupon_code", "coupon_end_date", "comment_added"],
+    fields: ["live_date", "video_link", "ad_code", "ad_rights_days", "coupon_code", "coupon_end_date", "comment_added"],
   },
   { title: "Performance", fields: ["views", "likes", "comments", "shares", "reposts", "saves", "total_engagement"] },
 ];
@@ -93,8 +93,7 @@ const LABELS = {
   mobile: "Mobile", gender: "Gender", language: "Language", niche: "Niche",
   influencer_tier: "Influencer Tier", agency_source: "Agency Source", content_type: "Content Type",
   category: "Category", services: "Services", cohort: "Cohort", live_date: "Live Date",
-  video_link: "Video Link", editor_assigned_to: "Editor Assigned To",
-  editor_assigned_to_remarks: "Editor Assigned To Remarks",
+  video_link: "Video Link",
   ad_code: "AD Code", ad_rights_days: "Ads Rights (Days)", coupon_code: "Coupon Code", coupon_end_date: "Coupon End Date",
   comment_added: "Comment Added?", influencer_fee: "Influencer Fee", agency_fee: "Agency Fee",
   other_cost: "Other Cost", male_audience_pct: "Male Audience %", female_audience_pct: "Female Audience %",

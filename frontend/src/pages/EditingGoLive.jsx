@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   getEditingGoLiveCampaigns,
   getCurrentUser,
-  updateEditingGoLiveStatus,
+  addAdVideoActivity,
 } from "../utils/api";
 import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
 import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
@@ -35,10 +35,48 @@ const displayDate = (value) => {
       });
 };
 
+// CSV columns, in the table's order: [header, value]. Perf cells hold what the table shows.
+const CSV_COLUMNS = [
+  ["Campaign ID", (v) => v.campaign_id],
+  ["Influencer Name", (v) => v.influencer_name],
+  ["Ad Video", (v) => `Ad Video ${v.video_no}`],
+  ["Note", (v) => v.note],
+  ["Editor Assigned To", (v) => v.editor_assigned_to || "Unassigned"],
+  ["Editor Assigned Date", (v) => v.editor_assigned_date],
+  ["Category", (v) => v.category],
+  ["Content Type", (v) => v.content_type],
+  ["Editor Status", (v) => v.editor_status],
+  ["Editor Output", (v) => v.editor_output_url],
+  ["Perf Team Status", (v) => lockedLabel(v, "perf") || v.perf_team_status],
+  ["Ads Name", (v) => v.ads_name],
+  ["Per Live Date", (v) => (lockedLabel(v, "perf") ? "" : v.per_live_date)],
+  ["Ad Rights Days", (v) => v.ad_rights_days],
+];
+
+function downloadCsv(rows) {
+  const cell = (value) => {
+    const text = String(value ?? "");
+    // A leading = + - @ would run as a formula in Excel: the apostrophe keeps it as text.
+    const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+  const lines = [CSV_COLUMNS.map(([label]) => label), ...rows.map((row) => CSV_COLUMNS.map(([, valueOf]) => valueOf(row)))];
+  const csv = `﻿${lines.map((line) => line.map(cell).join(",")).join("\r\n")}`;
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `editing-go-live_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 const CURRENT_YEAR = String(new Date().getFullYear());
 const yearOf = (campaign) => dateParts(campaign.date).year;
 const monthOf = (campaign) => dateParts(campaign.date).month;
 
+// One row = one ad video (with its campaign's date, category, content type and ad rights).
 function ensureHistories(campaign) {
   const editorHistory = Array.isArray(campaign.editor_status_history)
     ? campaign.editor_status_history
@@ -243,7 +281,7 @@ export default function EditingGoLive() {
     const perfLocked = lockedLabel(campaign, "perf");
     if (key === "perf_team_status") return perfLocked || campaign.perf_team_status;
     if (key === "per_live_date") return perfLocked ? "" : campaign.per_live_date;
-    if (key === "id" || key === "ad_rights_days") return campaign[key] === "" || campaign[key] == null ? null : Number(campaign[key]);
+    if (key === "campaign_id" || key === "video_no" || key === "ad_rights_days") return campaign[key] === "" || campaign[key] == null ? null : Number(campaign[key]);
     return campaign[key];
   });
   const pager = usePagination(sortedRows, (entry) => entry.id);
@@ -293,7 +331,7 @@ export default function EditingGoLive() {
 
     // Update the table only after the API succeeds. On failure the error is thrown back
     // to the dialog, which shows a red toast and keeps what the user entered.
-    const saved = await updateEditingGoLiveStatus(campaign.id, statusDialog.type, activity);
+    const saved = await addAdVideoActivity(campaign.id, statusDialog.type, activity);
     setCampaigns((current) =>
       current.map((c, i) => (i === index ? ensureHistories({ ...c, ...saved }) : c))
     );
@@ -316,7 +354,7 @@ export default function EditingGoLive() {
           </h1>
 
           <p className="m-0 max-w-[720px] text-xs leading-relaxed text-slate-500">
-            Track editing progress and go-live readiness across influencer campaigns.
+            Track editing progress and go-live readiness of every ad video.
           </p>
         </div>
 
@@ -356,6 +394,16 @@ export default function EditingGoLive() {
                 Reset
               </button>
             )}
+
+            {/* Every filtered row (all pages), in the order the table is sorted. */}
+            <button
+              type="button"
+              className="h-[30px] rounded-lg border border-slate-200 bg-white px-3 text-[10px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              disabled={loading || sortedRows.length === 0}
+              onClick={() => downloadCsv(sortedRows.map(({ campaign }) => campaign))}
+            >
+              ↓ Export CSV
+            </button>
           </div>
         </div>
 
@@ -407,7 +455,7 @@ export default function EditingGoLive() {
           </div>
 
           <div className="mt-1.5 text-[10px] text-slate-400">
-            Videos with editor status “Closed”
+            Ad videos with editor status “Closed”
           </div>
         </div>
 
@@ -424,7 +472,7 @@ export default function EditingGoLive() {
           </div>
 
           <div className="mt-1.5 text-[10px] text-slate-400">
-            Videos with editor status “Pending” or “WIP”
+            Ad videos with editor status “Pending” or “WIP”
           </div>
         </div>
 
@@ -435,27 +483,29 @@ export default function EditingGoLive() {
 
         {loading ? (
           <div className="px-5 py-6 text-center text-[11px] text-slate-500">
-            Loading influencer campaigns…
+            Loading ad videos…
           </div>
         ) : filteredCampaigns.length === 0 ? (
           <div className="px-5 py-6 text-center text-[11px] text-slate-500">
-            No campaigns match the selected filters.
+            No ad videos match the selected filters.
           </div>
         ) : (
           <div ref={scroll.ref} style={scroll.style} className="overflow-x-auto">
             <table className="w-max min-w-full border-collapse whitespace-nowrap text-center text-[11px] [&_thead_th]:whitespace-normal [&_thead_th]:align-middle [&_thead_th]:break-normal [&_thead_th]:min-w-[96px] [&_thead_th]:leading-[1.35]">
               <thead>
                 <tr className="bg-[#efebfa] text-[9.5px] font-semibold uppercase tracking-[0.04em] text-[#374151] [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-[#efebfa]">
-                  <SortableTh sortKey="id" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Campaign ID</SortableTh>
+                  <SortableTh sortKey="campaign_id" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Campaign ID</SortableTh>
                   <SortableTh sortKey="influencer_name" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Influencer Name</SortableTh>
+                  <SortableTh sortKey="video_no" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Ad Video</SortableTh>
+                  <SortableTh sortKey="note" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Note</SortableTh>
                   <SortableTh sortKey="editor_assigned_to" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Editor Assigned To</SortableTh>
-                  <SortableTh sortKey="editor_assigned_to_remarks" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Editor Assigned To Remarks</SortableTh>
                   <SortableTh sortKey="editor_assigned_date" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Editor Assigned Date</SortableTh>
                   <SortableTh sortKey="category" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Category</SortableTh>
                   <SortableTh sortKey="content_type" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Content Type</SortableTh>
                   <SortableTh sortKey="editor_status" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Editor Status</SortableTh>
                   <SortableTh sortKey="editor_output_url" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Editor Output</SortableTh>
                   <SortableTh sortKey="perf_team_status" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Perf Team Status</SortableTh>
+                  <SortableTh sortKey="ads_name" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Ads Name</SortableTh>
                   <SortableTh sortKey="per_live_date" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Per Live Date</SortableTh>
                   <SortableTh sortKey="ad_rights_days" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Ad Rights Days</SortableTh>
                 </tr>
@@ -471,7 +521,7 @@ export default function EditingGoLive() {
                     key={id}
                   >
                     <td className="px-4 py-3">
-                      {campaign.id ?? "—"}
+                      {campaign.campaign_id ?? "—"}
                     </td>
                     <td className="px-4 py-3">
                       <span className="font-bold text-slate-700">
@@ -479,11 +529,13 @@ export default function EditingGoLive() {
                       </span>
                     </td>
 
+                    <td className="px-4 py-3">Ad Video {campaign.video_no}</td>
                     <td className="px-4 py-3">
-                      {campaign.editor_assigned_to || "—"}
+                      <div className="mx-auto line-clamp-2 w-max max-w-[220px] whitespace-normal" title={campaign.note || undefined}>{campaign.note || "—"}</div>
                     </td>
+
                     <td className="px-4 py-3">
-                      {campaign.editor_assigned_to_remarks || "—"}
+                      {campaign.editor_assigned_to || "Unassigned"}
                     </td>
 
                     <td className="px-4 py-3">
@@ -545,6 +597,8 @@ export default function EditingGoLive() {
                       )}
                     </td>
 
+                    <td className="px-4 py-3">{campaign.ads_name || "—"}</td>
+
                     <td className="px-4 py-3">
                       {perfLocked ? "—" : displayDate(campaign.per_live_date)}
                     </td>
@@ -558,7 +612,7 @@ export default function EditingGoLive() {
             </table>
           </div>
         )}
-        {!loading && <Pagination pager={pager} label="campaigns" />}
+        {!loading && <Pagination pager={pager} label="ad videos" />}
       </section>
 
       {/* Status Activity Dialog */}

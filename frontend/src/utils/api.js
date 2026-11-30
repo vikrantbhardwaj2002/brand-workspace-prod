@@ -81,8 +81,8 @@ export async function getCurrentUser() {
 export const getCampaigns = ({ years, months } = {}) => get(`/campaigns${queryString({ years, months })}`);
 // Edit Campaign dialog. Workflow statuses in the body are ignored by the server.
 export const updateCampaign = (campaignId, updates) => patch(`/campaigns/${id(campaignId)}`, updates);
-// Approval / editor / perf dialogs.
-// activity = { status, comment, sent_to?, editor_output_url?, per_live_date?, ads_name? }
+export const getCampaign = (campaignId) => get(`/campaigns/${id(campaignId)}`);
+// Approval dialog. activity = { status, comment, sent_to?, live_date?, video_link? }
 // sent_to = user id of the "Send to" person (required for stages with fields: ["sent_to"] in workflows.js).
 export const addCampaignActivity = (campaignId, workflow, activity) =>
   post(`/campaigns/${id(campaignId)}/activities`, { workflow, ...activity });
@@ -95,15 +95,23 @@ export { getViews, saveViews } from "./savedViews.js"; // frontend-only config, 
 /* ── EDITING & GO-LIVE ───────────────────────────────────────────────────────── */
 
 export const getEditingGoLiveCampaigns = ({ year, month } = {}) => get(`/editing-go-live${queryString({ year, month })}`);
-export const updateEditingGoLiveStatus = (campaignId, workflow, activity) =>
-  post(`/editing-go-live/${id(campaignId)}/activities`, { workflow, ...activity });
+
+/* ── AD VIDEOS (Home, Editing & Go-Live, Pipeline Summary) ────────────────────── */
+
+export const getAdVideos = (campaignId) => get(`/campaigns/${id(campaignId)}/ad-videos`);
+// video = { note, editor_id } (editor_id null = unassigned)
+export const createAdVideo = (campaignId, video) => post(`/campaigns/${id(campaignId)}/ad-videos`, video);
+export const updateAdVideo = (adVideoId, video) => patch(`/ad-videos/${id(adVideoId)}`, video);
+// workflow = "editor" | "perf"; activity = { status, comment, sent_to?, editor_output_url?, per_live_date? }
+export const addAdVideoActivity = (adVideoId, workflow, activity) =>
+  post(`/ad-videos/${id(adVideoId)}/activities`, { workflow, ...activity });
 
 /* ── PIPELINE SUMMARY ────────────────────────────────────────────────────────── */
 
-// One slim row per campaign (statuses, since dates, times sent back, amount); the page totals them.
+// One slim row per campaign with its ad videos (statuses, since dates, times sent back, amount); the page totals them.
 export const getPipelineSummary = ({ years, months } = {}) => get(`/pipeline-summary${queryString({ years, months })}`);
-// One campaign's statuses + histories for the approval / editor / perf dialogs.
-// Activities from those dialogs use addCampaignActivity / updateCampaign (Home).
+// One campaign's statuses + histories for the dialogs.
+// Activities from those dialogs use addCampaignActivity and addAdVideoActivity.
 export const getPipelineCampaign = (campaignId) => get(`/pipeline-summary/${id(campaignId)}`);
 
 /* ── INFLUENCER PERFORMANCE ───────────────────────────────────────────────────── */

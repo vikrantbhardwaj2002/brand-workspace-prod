@@ -1,25 +1,19 @@
 // Campaign business logic: reading campaigns in the shape the UI uses, creating, editing,
-// and adding workflow activities (approval / editor / perf team).
+// and adding approval activities.
+// Editing and perf belong to a campaign's ad videos: see adVideos.js.
 //
 // Workflow rules (stages, who may move a campaign where, "approved only once") come from
 // frontend/src/utils/workflows.js — the SAME file the frontend uses, so the UI and the server
 // can never disagree. A real backend must implement those rules too.
 import {
-  WORKFLOWS, canTransition, currentStage, addActivity, sendToRoles, isSendBack, isWorkflowOpen, workflowsOpenedBy,
-  campaignFieldsFor,
+  WORKFLOWS, canTransition, currentStage, addActivity, isSendBack, campaignFieldsFor,
 } from "../../../frontend/src/utils/workflows.js";
 import { badRequest, conflict, forbidden, notFound } from "../http.js";
 import { nowIso } from "../db/database.js";
-import { agencyIdByName, serviceIdByNames, userIdByName } from "./lookups.js";
+import { agencyIdByName, serviceIdByNames } from "./lookups.js";
+import { adVideosByCampaign, adVideoSummary } from "./adVideos.js";
+import { assignments, columnList, has, label, placeholders, sendToUserId, toDate } from "./shared.js";
 import { campaignDateFilter } from "./dateFilter.js";
-
-// Workflow key (as used by the UI) → history table, the extra columns each step carries,
-// and whether the table has a sent_to column ("Send to" person, see workflows.js `fields: ["sent_to"]`).
-const HISTORY = {
-  approval: { table: "approval_history", extras: [], sentTo: true },
-  editor: { table: "editor_status_history", extras: ["editor_output_url"], sentTo: true },
-  perf: { table: "perf_team_history", extras: ["per_live_date", "ads_name"], sentTo: false },
-};
 
 /* ── Reading ──────────────────────────────────────────────────────────────── */
 
@@ -40,11 +34,9 @@ const SELECT_CAMPAIGNS = `
          cat.name         AS category_name,
          a.agency_name    AS agency_name,
          pu.name          AS poc_name,
-         eu.name          AS editor_name,
          cu.name          AS created_by_name,
          mu.name          AS modified_by_name,
          ast.name         AS approval_sent_to_name,
-         est.name         AS editor_approval_sent_to_name,
          (SELECT SUM(1) FROM orders o WHERE ${ORDERS_OF_CAMPAIGN}) AS coupons_applied,
          (SELECT SUM(CASE WHEN ${REDEEMED_ORDER} THEN 1 ELSE 0 END) FROM orders o WHERE ${ORDERS_OF_CAMPAIGN}) AS coupons_redeemed
   FROM influencer_campaigns c
@@ -52,30 +44,25 @@ const SELECT_CAMPAIGNS = `
   LEFT JOIN categories cat ON cat.id = s.category_id
   LEFT JOIN agencies   a   ON a.id   = c.agency_id
   LEFT JOIN users      pu  ON pu.id  = c.poc_user_id
-  LEFT JOIN users      eu  ON eu.id  = c.editor_assigned_to
   LEFT JOIN users      cu  ON cu.id  = c.created_by
   LEFT JOIN users      mu  ON mu.id  = c.modified_by
-  LEFT JOIN users      ast ON ast.id = c.approval_sent_to
-  LEFT JOIN users      est ON est.id = c.editor_approval_sent_to`;
+  LEFT JOIN users      ast ON ast.id = c.approval_sent_to`;
 
-async function loadHistories(db, campaignId) {
+// Approval history of every campaign (or one): { campaign id: [steps, oldest first] }.
+async function loadApprovalHistories(db, campaignId) {
   const where = campaignId === undefined ? "" : "WHERE h.campaign_id = ?";
   const args = campaignId === undefined ? [] : [campaignId];
+  const rows = await db.all(`
+    SELECT h.campaign_id, h.status, h.remarks, h.created_at, u.name AS user_name, st.name AS sent_to_name
+    FROM approval_history h
+    LEFT JOIN users u  ON u.id  = h.created_by
+    LEFT JOIN users st ON st.id = h.sent_to
+    ${where} ORDER BY h.created_at, h.id`, ...args);
   const byCampaign = {};
-  for (const [key, { table, extras, sentTo }] of Object.entries(HISTORY)) {
-    const extraCols = extras.map((col) => `, h.${col}`).join("");
-    const rows = await db.all(`
-      SELECT h.campaign_id, h.status, h.remarks, h.created_at, u.name AS user_name${extraCols}
-             ${sentTo ? ", st.name AS sent_to_name" : ""}
-      FROM ${table} h LEFT JOIN users u ON u.id = h.created_by
-      ${sentTo ? "LEFT JOIN users st ON st.id = h.sent_to" : ""}
-      ${where} ORDER BY h.created_at, h.id`, ...args);
-    for (const row of rows) {
-      const entry = { user: row.user_name ?? "", comment: row.remarks, status: row.status, created_at: row.created_at };
-      extras.forEach((col) => { entry[col] = row[col] ?? ""; });
-      if (sentTo) entry.sent_to = row.sent_to_name ?? "";
-      ((byCampaign[row.campaign_id] ??= {})[WORKFLOWS[key].historyKey] ??= []).push(entry);
-    }
+  for (const row of rows) {
+    (byCampaign[row.campaign_id] ??= []).push({
+      user: row.user_name ?? "", comment: row.remarks, status: row.status, created_at: row.created_at, sent_to: row.sent_to_name ?? "",
+    });
   }
   return byCampaign;
 }
@@ -83,15 +70,14 @@ async function loadHistories(db, campaignId) {
 const sum = (...values) => values.reduce((total, v) => total + (Number(v) || 0), 0);
 const text = (v) => v ?? "";
 
-// One database row (+ its histories) → the flat campaign object the UI expects.
-function toApi(row, histories = {}) {
+// One database row (+ its approval history and ad videos) → the flat campaign object the UI expects.
+function toApi(row, approvalHistory = [], adVideos = []) {
   return {
     id: row.id,
     date: row.date,
     platform: row.platform,
     poc: text(row.poc_name),
     influencer_name: row.influencer_name,
-    ads_name: row.ads_name,
     region: row.region,
     profile_url: row.profile_url,
     social_handle: row.social_handle,
@@ -112,7 +98,6 @@ function toApi(row, histories = {}) {
     video_link: row.video_link,
     live_date: text(row.live_date),
     coupon_end_date: text(row.coupon_end_date),
-    per_live_date: text(row.per_live_date),
     coupon_code: text(row.coupon_code),
     comment_added: row.comment_added === 1 ? "Yes" : row.comment_added === 0 ? "No" : "",
     views: row.views,
@@ -131,20 +116,12 @@ function toApi(row, histories = {}) {
     total_cost: sum(row.influencer_fee, row.agency_fee, row.other_cost),
     ad_code: row.ad_code,
     ad_rights_days: row.ad_rights_days,
-    editor_assigned_to: text(row.editor_name),
-    editor_assigned_date: text(row.editor_assigned_date),
-    editor_assigned_to_remarks: row.editor_assigned_to_remarks,
-    editor_output_url: row.editor_output_url,
+    ...adVideoSummary(adVideos), // editor_… / perf_… columns of the campaign table, summed up over its ad videos
+    ad_videos: adVideos,
     approval_status: row.approval_status,
     approval_sent_to: text(row.approval_sent_to_name),            // "Send to" person (name) …
     approval_sent_to_id: row.approval_sent_to,                    // … and user id (pre-selects the dropdown)
-    editor_status: row.editor_status,
-    editor_approval_sent_to: text(row.editor_approval_sent_to_name),
-    editor_approval_sent_to_id: row.editor_approval_sent_to,
-    perf_team_status: row.perf_team_status,
-    approval_history: histories.approval_history ?? [],
-    editor_status_history: histories.editor_status_history ?? [],
-    perf_team_history: histories.perf_team_history ?? [],
+    approval_history: approvalHistory,
     remarks: row.remarks,
     created_at: row.created_at,
     created_by: text(row.created_by_name),
@@ -156,14 +133,15 @@ function toApi(row, histories = {}) {
 // `query` (optional URLSearchParams): Month / Year filter on the campaign's date — see dateFilter.js.
 export async function listCampaigns(db, query) {
   const dates = campaignDateFilter(query);
-  const histories = await loadHistories(db);
-  return (await db.all(`${SELECT_CAMPAIGNS} WHERE 1 = 1${dates.sql} ORDER BY c.id`, ...dates.args)).map((row) => toApi(row, histories[row.id]));
+  const histories = await loadApprovalHistories(db);
+  const videos = await adVideosByCampaign(db);
+  return (await db.all(`${SELECT_CAMPAIGNS} WHERE 1 = 1${dates.sql} ORDER BY c.id`, ...dates.args)).map((row) => toApi(row, histories[row.id], videos[row.id]));
 }
 
 export async function getCampaign(db, id) {
   const row = await db.get(`${SELECT_CAMPAIGNS} WHERE c.id = ?`, id);
   if (!row) throw notFound("Campaign not found.");
-  return toApi(row, (await loadHistories(db, row.id))[row.id]);
+  return toApi(row, (await loadApprovalHistories(db, row.id))[row.id], (await adVideosByCampaign(db, row.id))[row.id]);
 }
 
 /* ── Writing: shared field rules ──────────────────────────────────────────── */
@@ -172,20 +150,12 @@ export async function getCampaign(db, id) {
 // computed values, audit fields, poc) is ignored — those are owned by the server.
 const TEXT_FIELDS = ["date", "platform", "influencer_name", "profile_url", "social_handle", "mobile", "gender", "language",
   "city", "region", "niche", "influencer_tier", "content_type", "cohort", "video_link", "ad_code",
-  "editor_assigned_to_remarks", "remarks"];
-const DATE_FIELDS = ["live_date", "coupon_end_date", "editor_assigned_date"];
+  "remarks"];
+const DATE_FIELDS = ["live_date", "coupon_end_date"];
 const INT_FIELDS = ["follower_count", "ad_rights_days", "views", "likes", "comments", "shares", "reposts", "saves"];
 const MONEY_FIELDS = ["influencer_fee", "agency_fee", "other_cost"];
 const PCT_FIELDS = ["male_audience_pct", "female_audience_pct"];
 const MAX_LENGTH = { city: 25 };
-
-// SQL pieces for a { column: value } object: "a, b", "?, ?" and "a = ?, b = ?".
-const columnList = (obj) => Object.keys(obj).join(", ");
-const placeholders = (obj) => Object.keys(obj).map(() => "?").join(", ");
-const assignments = (obj) => Object.keys(obj).map((k) => `${k} = ?`).join(", ");
-
-const label = (key) => key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).replace("Pct", "%");
-const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
 function toNumber(key, value, { integer = false, min = 0, max } = {}) {
   if (value === "" || value === null || value === undefined) return null;
@@ -196,19 +166,6 @@ function toNumber(key, value, { integer = false, min = 0, max } = {}) {
     throw badRequest(max === undefined ? `${label(key)} cannot be negative.` : `${label(key)} must be between ${min} and ${max}.`);
   }
   return n;
-}
-
-export function addDays(isoDate, days) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate ?? ""));
-  if (!m) return null;
-  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + days)).toISOString().slice(0, 10);
-}
-
-function toDate(key, value) {
-  const v = String(value ?? "").trim();
-  if (!v) return null;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || !addDays(v, 0)) throw badRequest(`${label(key)} must be a date (YYYY-MM-DD).`);
-  return v;
 }
 
 // Turns the UI's campaign object into table columns. Only keys present in `input` are returned,
@@ -235,7 +192,6 @@ async function columnsFromInput(db, input) {
   if (has(input, "coupon_code")) cols.coupon_code = String(input.coupon_code ?? "").trim() || null;
   if (has(input, "category") || has(input, "services")) cols.service_id = await serviceIdByNames(db, input.category, input.services);
   if (has(input, "agency_source")) cols.agency_id = await agencyIdByName(db, input.agency_source);
-  if (has(input, "editor_assigned_to")) cols.editor_assigned_to = await userIdByName(db, input.editor_assigned_to, "Editor Assigned To");
   return cols;
 }
 
@@ -284,9 +240,8 @@ const touchesCoupon = (cols) => ["coupon_code", "live_date", "coupon_end_date"].
 
 // POST /campaigns
 //   • POC = the signed-in user (whatever the form sends)
-//   • approval and editor each get their first "Pending" history row, and the campaign's
-//     approval_status / editor_status are set to match. Perf team gets NOTHING yet:
-//     perf_team_status stays NULL with no history until editor status is Closed (see below).
+//   • approval gets its first "Pending" history row and approval_status is set to match.
+//     No ad video yet: the influencer lead adds those after approval (adVideos.js).
 //   • coupon rules (see assertCouponRules); audit fields = now / signed-in user
 //   • the campaign and its first history rows are written in one batch (all or nothing)
 export async function createCampaign(db, input, me) {
@@ -300,17 +255,14 @@ export async function createCampaign(db, input, me) {
     poc_user_id: me.id,
     created_at: now, created_by: me.id, modified_at: now, modified_by: me.id,
   };
-  for (const wf of Object.values(WORKFLOWS)) record[wf.statusKey] = wf.default;
+  record.approval_status = WORKFLOWS.approval.default;
   const statements = [
     [`INSERT INTO influencer_campaigns (${columnList(record)}) VALUES (${placeholders(record)})`, ...Object.values(record)],
   ];
-  // The history rows need the new campaign's id. Nothing else can write in the middle of a batch,
+  // The history row needs the new campaign's id. Nothing else can write in the middle of a batch,
   // so the highest campaign id is the one just inserted.
-  for (const [key, { table }] of Object.entries(HISTORY)) {
-    if (!WORKFLOWS[key].default) continue; // perf: starts later, when editing is Closed
-    statements.push([`INSERT INTO ${table} (campaign_id, status, remarks, created_at, created_by, modified_at, modified_by)
-      VALUES ((SELECT MAX(id) FROM influencer_campaigns), ?, '', ?, ?, ?, ?)`, WORKFLOWS[key].default, now, me.id, now, me.id]);
-  }
+  statements.push([`INSERT INTO approval_history (campaign_id, status, remarks, created_at, created_by, modified_at, modified_by)
+    VALUES ((SELECT MAX(id) FROM influencer_campaigns), ?, '', ?, ?, ?, ?)`, WORKFLOWS.approval.default, now, me.id, now, me.id]);
   const [inserted] = await db.batch(statements);
   return getCampaign(db, inserted.lastRowId);
 }
@@ -329,37 +281,31 @@ export async function updateCampaign(db, id, input, me) {
   return getCampaign(db, id);
 }
 
-/* ── Workflow activity ───────────────────────────────────────────────────── */
+/* ── Approval activity ───────────────────────────────────────────────────── */
 
-// POST /campaigns/:id/activities   { workflow, status, comment, sent_to?, editor_output_url?, per_live_date?, ads_name? }
-//   0. the workflow must be open: perf only after editor status is Closed               → else 403
+// POST /campaigns/:id/activities   { workflow: "approval", status, comment, sent_to?, live_date?, video_link? }
+// (editor / perf steps belong to an ad video: POST /ad-videos/:id/activities, adVideos.js)
 //   1. the signed-in user's roles must allow moving from the current stage to `status`  → else 403
 //   2. comment is required; "Approved" can only happen once                             → else 400
 //   3. stages with `fields: ["sent_to"]` in workflows.js ("Sent for approval"): sent_to (a user id) is required
 //      and that user must be active and have one of the stage's roles                   → else 400
-//      other stage `fields` (approval "Live": live_date + video_link) are required
+//      other stage `fields` ("Live": live_date + video_link) are required
 //      and valid; they are saved on the campaign in the same batch (coupon rules apply)  → else 400/409
 //   4. in ONE batch (all or nothing): insert the history row (who = signed-in user, sent_to) and set
-//      the campaign's status column (+ its *_sent_to column, + editor_output_url / per_live_date /
-//      ads_name for those workflows)
-//   5. same batch: a workflow this step opens starts at its first status, with a history row
-//      by the same user (editor → Closed starts perf at "Pending"). Editor → Dropped starts nothing,
-//      so perf stays NULL and blocked for good.
-//   6. the batch writes only while the status is still the one checked in step 1. If someone else
+//      approval_status (+ approval_sent_to)
+//   5. the batch writes only while the status is still the one checked in step 1. If someone else
 //      moved the campaign in the meantime, nothing is written                                → 409
-export async function addCampaignActivity(db, id, input, me, { allowedWorkflows = Object.keys(WORKFLOWS) } = {}) {
-  const key = String(input.workflow ?? "");
-  if (!allowedWorkflows.includes(key)) throw badRequest(`Workflow must be one of: ${allowedWorkflows.join(", ")}.`);
-  const wf = WORKFLOWS[key];
+export async function addCampaignActivity(db, id, input, me) {
+  const key = "approval";
+  if (String(input.workflow ?? "") !== key) throw badRequest("Workflow must be approval. Editor and perf steps belong to an ad video.");
   const campaign = await getCampaign(db, id);
   const to = String(input.status ?? "").trim();
   const comment = String(input.comment ?? "").trim();
 
-  if (!isWorkflowOpen(campaign, key)) throw forbidden(wf.opensWhen.message);
   if (!canTransition(campaign, key, to, me.roles)) {
     throw forbidden(`You cannot set "${to}" from "${currentStage(campaign, key)}" with your role.`);
   }
-  const requiredFields = campaignFieldsFor(key, to); // approval "Live" → live_date, video_link ("sent_to" is handled below)
+  const requiredFields = campaignFieldsFor(key, to); // "Live" → live_date, video_link ("sent_to" is handled below)
   const requiredValues = Object.fromEntries(requiredFields.map((f) => [f, input[f]]));
   try {
     addActivity(campaign, key, { to, comment, user: me.name, roles: me.roles, sent_to: input.sent_to, ...requiredValues }); // shared rule checks
@@ -371,92 +317,76 @@ export async function addCampaignActivity(db, id, input, me, { allowedWorkflows 
   const stageCols = requiredFields.length ? await columnsFromInput(db, requiredValues) : {};
   if (touchesCoupon(stageCols)) await assertCouponRules(db, id, couponValuesAfter(campaign, stageCols));
 
-  const extras = {};
-  for (const col of HISTORY[key].extras) {
-    if (!has(input, col)) continue;
-    extras[col] = col === "per_live_date" ? toDate(col, input[col]) : String(input[col] ?? "").trim();
-  }
-
   const sentTo = await sendToUserId(db, key, to, input.sent_to); // null unless this stage needs "Send to"
-
   const now = nowIso();
-  const from = campaign[wf.statusKey] ?? null; // the status the checks above were made against
+  const from = campaign.approval_status; // the status the checks above were made against
   const history = {
-    campaign_id: id, status: to, remarks: comment, ...(sentTo ? { sent_to: sentTo } : {}), ...extras,
+    campaign_id: id, status: to, remarks: comment, ...(sentTo ? { sent_to: sentTo } : {}),
     created_at: now, created_by: me.id, modified_at: now, modified_by: me.id,
   };
-  const campaignCols = { [wf.statusKey]: to, ...(sentTo ? { [wf.sentToKey]: sentTo } : {}), ...extras, ...stageCols, modified_at: now, modified_by: me.id };
+  const campaignCols = { approval_status: to, ...(sentTo ? { approval_sent_to: sentTo } : {}), ...stageCols, modified_at: now, modified_by: me.id };
   const results = await db.batch([
     // INSERT … SELECT … WHERE: the history row is written only while the status is still `from`
-    [`INSERT INTO ${HISTORY[key].table} (${columnList(history)}) SELECT ${placeholders(history)}
-      WHERE (SELECT ${wf.statusKey} FROM influencer_campaigns WHERE id = ?) IS ?`, ...Object.values(history), id, from],
-    [`UPDATE influencer_campaigns SET ${assignments(campaignCols)} WHERE id = ? AND ${wf.statusKey} IS ?`,
+    [`INSERT INTO approval_history (${columnList(history)}) SELECT ${placeholders(history)}
+      WHERE (SELECT approval_status FROM influencer_campaigns WHERE id = ?) IS ?`, ...Object.values(history), id, from],
+    [`UPDATE influencer_campaigns SET ${assignments(campaignCols)} WHERE id = ? AND approval_status IS ?`,
       ...Object.values(campaignCols), id, from],
-    ...workflowsOpenedBy(key, to).flatMap((opened) => startWorkflowStatements(id, opened, { statusKey: wf.statusKey, status: to }, me, now)),
   ]);
   if (results[1].changes === 0) throw conflict("Someone else has just changed this campaign. Reload the page and try again.");
   return getCampaign(db, id);
 }
 
-// First status + first history row of a workflow that has just opened (perf → "Pending").
-// Both statements write only while that workflow has no status yet and the step that opens it
-// (`openedBy`, e.g. editor_status = "Closed") is in place, so it can never start twice.
-function startWorkflowStatements(id, key, openedBy, me, now) {
-  const wf = WORKFLOWS[key];
-  const ready = `COALESCE(${wf.statusKey}, '') = '' AND ${openedBy.statusKey} = ?`;
-  return [
-    [`INSERT INTO ${HISTORY[key].table} (campaign_id, status, remarks, created_at, created_by, modified_at, modified_by)
-      SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM influencer_campaigns WHERE id = ? AND ${ready})`,
-      id, wf.firstStatus, wf.opensWhen.startComment, now, me.id, now, me.id, id, openedBy.status],
-    [`UPDATE influencer_campaigns SET ${wf.statusKey} = ? WHERE id = ? AND ${ready}`, wf.firstStatus, id, openedBy.status],
-  ];
-}
-
-// "Send to" person for stages with `fields: ["sent_to"]` in workflows.js; null for every other stage.
-async function sendToUserId(db, key, to, value) {
-  const roles = sendToRoles(key, to);
-  if (!roles) return null;
-  const userId = Number(value);
-  const user = Number.isInteger(userId)
-    ? await db.get("SELECT id, name, is_active FROM users WHERE id = ?", userId)
-    : null;
-  if (!user || !user.is_active) throw badRequest("Choose an active person to send it to.");
-  const userRoles = (await db.all("SELECT role FROM user_roles WHERE user_id = ?", user.id)).map((r) => r.role);
-  if (!userRoles.some((r) => roles.includes(r))) {
-    throw badRequest(`${user.name} cannot review this. Choose someone with the role: ${roles.join(", ")}.`);
-  }
-  return user.id;
-}
-
 /* ── Editing & Go-Live page ──────────────────────────────────────────────── */
 
-// GET /editing-go-live returns only the columns that page shows.
-export const EDITING_GO_LIVE_FIELDS = [
-  "id", "date", "influencer_name", "category", "content_type",
-  "editor_assigned_to", "editor_assigned_to_remarks", "editor_assigned_date",
-  "editor_status", "editor_status_history", "editor_output_url", "editor_approval_sent_to", "editor_approval_sent_to_id",
-  "perf_team_status", "perf_team_history", "per_live_date", "ads_name", "ad_rights_days",
-  "created_at", "created_by",
-];
-export const toEditingGoLiveRow = (campaign) =>
-  Object.fromEntries(EDITING_GO_LIVE_FIELDS.map((field) => [field, campaign[field]]));
+// GET /editing-go-live: one row per AD VIDEO, with the campaign columns that page shows.
+// Someone whose only role is editor gets just the videos assigned to them.
+const toEditingGoLiveRow = (campaign, video) => ({
+  ...video,
+  date: campaign.date,
+  category: campaign.category,
+  content_type: campaign.content_type,
+  ad_rights_days: campaign.ad_rights_days,
+});
+export async function listEditingGoLive(db, query, me) {
+  const editorOnly = me.roles.length === 1 && me.roles[0] === "editor";
+  return (await listCampaigns(db, query))
+    .flatMap((c) => c.ad_videos.map((v) => toEditingGoLiveRow(c, v)))
+    .filter((row) => !editorOnly || row.editor_assigned_to_id === me.id);
+}
 
 /* ── Pipeline Summary page ───────────────────────────────────────────────── */
 
-// GET /pipeline-summary returns ONE slim row per campaign (no histories, no personal fields).
-// The page filters and totals in the browser. "Since" dates and "times sent back" are worked out
-// here from the histories, so the page never needs them.
+// GET /pipeline-summary returns ONE slim row per campaign (no histories, no personal fields) with its
+// ad videos in `ad_videos`. The page filters and totals in the browser. "Since" dates and "times sent
+// back" are worked out here from the histories, so the page never needs them.
+// A row that repeats the status (the editor was changed) is not a step, so it is not counted.
+const sentBack = (key, history) => history.filter((h, i) =>
+  h.status !== history[i - 1]?.status && isSendBack(key, history[i - 1]?.status, h.status)).length;
+
+function toPipelineVideo(video) {
+  const lastStepAt = (history) => history.at(-1)?.created_at ?? video.created_at ?? "";
+  return {
+    id: video.id,
+    video_no: video.video_no,
+    note: video.note,
+    editor_status: video.editor_status,
+    perf_team_status: video.perf_team_status,
+    editor_approval_sent_to: video.editor_approval_sent_to,
+    editor_assigned_to: video.editor_assigned_to,
+    // when the current step started; "Pending" counts from the day the editor was assigned
+    editor_since: video.editor_status === "Pending"
+      ? video.editor_assigned_date || lastStepAt(video.editor_status_history)
+      : lastStepAt(video.editor_status_history),
+    perf_since: lastStepAt(video.perf_team_history),
+    editor_sent_back: sentBack("editor", video.editor_status_history),
+    perf_sent_back: sentBack("perf", video.perf_team_history),
+    created_at: video.created_at,
+  };
+}
+
 export function toPipelineSummaryRow(campaign) {
   const approvalHistory = campaign.approval_history ?? [];
-  const editorHistory = campaign.editor_status_history ?? [];
-  const perfHistory = campaign.perf_team_history ?? [];
-  const lastStepAt = (history) => history.at(-1)?.created_at ?? campaign.created_at ?? "";
-  const sentBack = (key, history) =>
-    history.filter((h, i) => isSendBack(key, history[i - 1]?.status, h.status)).length;
   const approvedStep = approvalHistory.find((h) => h.status === "Approved");
-  const approvedDate = approvedStep?.created_at ?? "";
-  const editorStatus = currentStage(campaign, "editor");
-
   return {
     id: campaign.id,
     influencer_name: campaign.influencer_name,
@@ -466,37 +396,22 @@ export function toPipelineSummaryRow(campaign) {
     platform: campaign.platform,
     agency: campaign.agency_source,
     approval_status: currentStage(campaign, "approval"),
-    editor_status: editorStatus,
-    perf_team_status: currentStage(campaign, "perf"),
     approval_sent_to: campaign.approval_sent_to,
-    editor_approval_sent_to: campaign.editor_approval_sent_to,
-    editor_assigned_to: campaign.editor_assigned_to,
-    editor_assigned_date: campaign.editor_assigned_date,
     amount: campaign.total_cost,
-    // when the current step of each workflow started; editor "Pending" counts from the assignment,
-    // because every campaign gets an editor "Pending" step when it is created
-    approval_since: lastStepAt(approvalHistory),
-    editor_since: editorStatus === "Pending"
-      ? campaign.editor_assigned_date || approvedDate || lastStepAt(editorHistory)
-      : lastStepAt(editorHistory),
-    perf_since: lastStepAt(perfHistory),
+    approval_since: approvalHistory.at(-1)?.created_at ?? campaign.created_at ?? "",
     approval_sent_back: sentBack("approval", approvalHistory),
-    editor_sent_back: sentBack("editor", editorHistory),
-    perf_sent_back: sentBack("perf", perfHistory),
-    approved_date: approvedDate,
+    approved_date: approvedStep?.created_at ?? "",
     dropped_after_approval: currentStage(campaign, "approval") === "Dropped" && Boolean(approvedStep),
+    ad_videos: campaign.ad_videos.map(toPipelineVideo),
   };
 }
 
-// GET /pipeline-summary/:id — what the approval / editor / perf dialogs need for one campaign
+// GET /pipeline-summary/:id — what the approval / ad video dialogs need for one campaign
 // (statuses, histories, "Send to", stage fields). Still no phone numbers or other personal fields.
 export const PIPELINE_DIALOG_FIELDS = [
   "id", "date", "influencer_name", "category", "poc", "content_type",
   "approval_status", "approval_history", "approval_sent_to", "approval_sent_to_id", "live_date", "video_link",
-  "editor_assigned_to", "editor_assigned_date", "editor_assigned_to_remarks",
-  "editor_status", "editor_status_history", "editor_output_url", "editor_approval_sent_to", "editor_approval_sent_to_id",
-  "perf_team_status", "perf_team_history", "per_live_date", "ads_name", "ad_rights_days",
-  "created_at", "created_by",
+  "ad_videos", "ad_rights_days", "created_at", "created_by",
 ];
 export const toPipelineDialogCampaign = (campaign) =>
   Object.fromEntries(PIPELINE_DIALOG_FIELDS.map((field) => [field, campaign[field]]));

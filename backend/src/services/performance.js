@@ -276,12 +276,14 @@ export async function listAdsReport(db, query) {
   const report = dateWhere("m.report_date", reportMonth.year, reportMonth.month);
   return plain(await db.all(`
     SELECT m.id, m.platform, m.campaign_id, c.influencer_name, c.profile_url,
-           c.live_date AS inf_live_date, c.video_link, m.perf_live_date, c.editor_output_url,
+           c.live_date AS inf_live_date, c.video_link, m.perf_live_date, v.editor_output_url,
+           v.id AS ad_video_id, CASE WHEN v.id IS NULL THEN '' ELSE 'Ad Video ' || v.video_no END AS ad_video, v.note AS ad_video_note, m.ads_name,
            cat.name AS category, c.region,
            m.report_date, m.funnel, m.location, m.ad_format,
            m.spends, m.ctr, m.cpv, m.cpi, m.cpr, m.cpla, m.hook_pct, m.hold_pct, m.vtr25, m.vtr50, m.vtr100
     FROM meta_ads_performance m
     JOIN influencer_campaigns c ON c.id = m.campaign_id
+    LEFT JOIN ad_videos  v   ON v.ads_name = m.ads_name COLLATE NOCASE AND m.ads_name <> '' AND v.campaign_id = m.campaign_id
     LEFT JOIN services   s   ON s.id   = c.service_id
     LEFT JOIN categories cat ON cat.id = s.category_id
     ${whereClause([...live.sql, ...report.sql])}

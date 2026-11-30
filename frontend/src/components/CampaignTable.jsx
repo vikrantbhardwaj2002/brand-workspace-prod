@@ -18,7 +18,8 @@ const styles = String.raw`
 .quiet-btn:hover{background:#f9fafb}
 .period-pill{color:#4b5563;background:#f3f4f6;border-color:#e5e7eb}
 .more-filters summary{color:#4b5563}
-button{border:0;border-radius:7px;padding:9px 13px;font:inherit;font-size:11px;font-weight:650;cursor:pointer}
+/* In the base layer: only a default, so it never overrides a dialog's or the header's own button styles. */
+@layer base{button{border:0;border-radius:7px;padding:9px 13px;font:inherit;font-size:11px;font-weight:650;cursor:pointer}}
 button:focus-visible,a:focus-visible{outline:3px solid rgba(71,85,105,.2);outline-offset:2px}
 .campaignTable-component{width:100%;min-width:0}
 .campaignTable-component *{box-sizing:border-box}

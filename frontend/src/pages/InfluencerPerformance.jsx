@@ -52,6 +52,8 @@ const AD_COLUMNS = [
   { key: "platform", label: "Platform", type: "platform" },
   { key: "campaign_id", label: "Campaign ID", type: "text" },
   { key: "influencer_name", label: "Influencer Name", type: "link", href: "profile_url" },
+  { key: "ad_video", label: "Ad Video", type: "text" },
+  { key: "ads_name", label: "Ads Name", type: "text" },
   { key: "inf_live_date", label: "Inf Live Date", type: "dateLink", href: "video_link" },
   { key: "perf_live_date", label: "Perf Live Date", type: "dateLink", href: "editor_output_url" },
   { key: "spends", label: "Spends", type: "money" },
@@ -898,7 +900,7 @@ export default function InfluencerPerformance() {
           </div>
         </div>
         <ReportTable columns={AD_COLUMNS} rows={adRows} loading={ads.loading} error={ads.error}
-          loadingText="Loading Meta Ads performance…" minWidth="min-w-[1400px]" />
+          loadingText="Loading Meta Ads performance…" minWidth="min-w-[1650px]" />
       </section>
 
       {/* Section 3 — Customer Orders: one card. Filters on top; on the left a small status donut with the

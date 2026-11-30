@@ -27,9 +27,9 @@ export default function Sidebar({ collapsed, mobileOpen, activePath, onToggleCol
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-[270px] shrink-0 border-r border-[#ebe7f5] bg-[#fcfbff] text-[#615b70] shadow-[10px_0_34px_rgba(37,33,58,0.12)] transition-[transform,width] duration-200 md:relative md:z-30 md:min-h-screen md:shadow-none ${
+        className={`fixed inset-y-0 left-0 z-40 w-[270px] shrink-0 border-r border-[#ebe7f5] bg-[#fcfbff] text-[#615b70] transition-[transform,width] duration-200 md:relative md:z-30 md:min-h-screen md:shadow-none ${
           collapsed ? "md:w-[78px]" : "md:w-[252px]"
-        } ${mobileOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`}
+        } ${mobileOpen ? "translate-x-0 shadow-[10px_0_34px_rgba(37,33,58,0.12)]" : "-translate-x-full md:translate-x-0"}`}
         aria-label="Main navigation"
       >
         <div className="sticky top-0 flex h-dvh min-h-[520px] flex-col px-[13px] pb-3.5 pt-5 md:px-[13px]">

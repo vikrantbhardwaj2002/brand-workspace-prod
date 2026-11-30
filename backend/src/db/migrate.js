@@ -23,7 +23,10 @@ const columnsOf = (db, table) => db.prepare(`PRAGMA table_info(${table})`).all()
 export function migrate(db) {
   const hasCampaigns = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'influencer_campaigns'").all().length > 0;
   if (!hasCampaigns) return;
+  // Once migrations/0009 has run, editor_approval_sent_to belongs to ad_videos: never add it back.
+  const hasAdVideos = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ad_videos'").all().length > 0;
   for (const [table, column, definition] of ADDED_COLUMNS) {
+    if (hasAdVideos && column === "editor_approval_sent_to") continue;
     if (!columnsOf(db, table).includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
   dropCampaignStatus(db);
