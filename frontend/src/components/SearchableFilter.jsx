@@ -4,7 +4,6 @@ import { createPortal } from "react-dom";
 // Filter dropdowns with a search box at the top of the list (used by every filter dropdown except
 // Home's, which is plain DOM code in Home.jsx and has its own search box).
 //
-//   <SearchableSelect>       one value; "" = all (the allLabel row)
 //   <SearchableMultiSelect>  ticked values; nothing ticked = all
 //
 // options: ["Delhi", …] or [[value, label], …] or [{ value, label }, …].
@@ -105,43 +104,15 @@ function Trigger({ dropdown, summary, triggerClass, active, ariaLabel }) {
 
 const noMatches = <div className="px-3 py-2 text-[11px] text-slate-400">No matches</div>;
 
-export function SearchableSelect({ label, showLabel = true, value, onChange, allLabel, options, triggerClass = DEFAULT_TRIGGER, className = "" }) {
+export function SearchableMultiSelect({ label, allLabel, options, selected, onChange, triggerClass = DEFAULT_TRIGGER, className = "", highlightActive = false, showLabel = true }) {
   const dropdown = useDropdown();
-  const { all, shown } = useMatches(options, dropdown.search);
-  const current = all.find((o) => o.value === String(value ?? ""));
-  const choose = (next) => { onChange(next); dropdown.setOpen(false); };
-  return (
-    <div className={`relative flex flex-col gap-1.5 ${className}`} ref={dropdown.boxRef}>
-      {showLabel && <span className="text-[10px] font-bold text-slate-600">{label}</span>}
-      <Trigger dropdown={dropdown} summary={current ? current.label : allLabel} triggerClass={triggerClass} active={false}
-        ariaLabel={showLabel ? undefined : label} />
-      {dropdown.open && (
-        <Menu dropdown={dropdown}>
-          <SearchBox dropdown={dropdown} label={label} />
-          <div className="max-h-[230px] overflow-y-auto py-1" role="listbox">
-            {!dropdown.search.trim() && (
-              <button type="button" role="option" aria-selected={!current} className={`${ROW} font-bold ${!current ? "bg-brand-50 text-brand-700" : ""}`} onClick={() => choose("")}>
-                {allLabel}
-              </button>
-            )}
-            {shown.length === 0 && noMatches}
-            {shown.map((o) => (
-              <button key={o.value} type="button" role="option" aria-selected={current?.value === o.value}
-                className={`${ROW} ${current?.value === o.value ? "bg-brand-50 font-semibold text-brand-700" : ""}`} onClick={() => choose(o.value)}>
-                <span className="truncate">{o.label}</span>
-              </button>
-            ))}
-          </div>
-        </Menu>
-      )}
-    </div>
-  );
-}
-
-export function SearchableMultiSelect({ label, allLabel, options, selected, onChange, triggerClass = DEFAULT_TRIGGER, className = "", highlightActive = false }) {
-  const dropdown = useDropdown();
-  const { all, shown } = useMatches(options, dropdown.search);
   const picked = selected.map(String);
+  // A ticked value the options no longer list (e.g. after the period changed) stays in the list, so it can be unticked.
+  const listed = useMemo(() => {
+    const known = new Set(options.map((o) => toOption(o).value));
+    return [...options, ...selected.filter((v) => !known.has(String(v)))];
+  }, [options, selected]);
+  const { all, shown } = useMatches(listed, dropdown.search);
   // Options are compared as text; the value handed back keeps its original type (e.g. a number).
   const rawValue = (value) => options.map((o) => (Array.isArray(o) ? o[0] : o && typeof o === "object" ? o.value : o)).find((v) => String(v) === value);
   const toggle = (value) =>
@@ -151,8 +122,9 @@ export function SearchableMultiSelect({ label, allLabel, options, selected, onCh
       : `${selected.length} selected`;
   return (
     <div className={`relative flex flex-col gap-1.5 ${className}`} ref={dropdown.boxRef}>
-      <span className="text-[10px] font-bold text-slate-600">{label}</span>
-      <Trigger dropdown={dropdown} summary={summary} triggerClass={triggerClass} active={highlightActive && selected.length > 0} />
+      {showLabel && <span className="text-[10px] font-bold text-slate-600">{label}</span>}
+      <Trigger dropdown={dropdown} summary={summary} triggerClass={triggerClass} active={highlightActive && selected.length > 0}
+        ariaLabel={showLabel ? undefined : `${label}: ${summary}`} />
       {dropdown.open && (
         <Menu dropdown={dropdown}>
           <SearchBox dropdown={dropdown} label={label} />

@@ -2,47 +2,44 @@
 // Only the date filters run here (they decide which rows are loaded); every other filter
 // (category, region, name, profile URL, funnel, location, ad format) runs in the browser.
 //
-//   GET /influencer-performance/coupons?year=2026&month=11
-//   GET /influencer-performance/ads?year=2026&month=11&report_month=2026-10
-//   GET /influencer-performance/orders?year=2026&month=11
+//   GET /influencer-performance/coupons?years=2025,2026&months=10,11
+//   GET /influencer-performance/ads?years=2026&months=11&report_months=2026-09,2026-10
+//   GET /influencer-performance/orders?years=2026&months=11
 //   year / month filter the campaign's Live Date; report_month filters the ad row's report_date.
+//   Lists are comma separated; the single forms year, month and report_month work too.
 //   All are optional (left out = all).
 import { badRequest } from "../http.js";
+import { readList } from "./dateFilter.js";
 import { ORDERS_OF_CAMPAIGN, REDEEMED_ORDER } from "./campaigns.js";
 
 const pad = (n) => String(n).padStart(2, "0");
 
-function readYear(value) {
-  if (value === null || value === "") return null;
-  const year = Number(value);
-  if (!Number.isInteger(year) || year < 2000 || year > 2100) throw badRequest("Invalid year.");
-  return year;
+const readYears = (query) => readList(query, "years", "year", 2000, 2100, "year");
+const readMonths = (query) => readList(query, "months", "month", 1, 12, "month");
+
+// → ["2026-10", …]
+function readReportMonths(query) {
+  const raw = [query.get("report_months"), query.get("report_month")].filter(Boolean).join(",");
+  const values = [...new Set(raw.split(",").map((part) => part.trim()).filter(Boolean))];
+  if (values.some((value) => !/^20\d{2}-(0[1-9]|1[0-2])$/.test(value))) throw badRequest("Invalid report month (use YYYY-MM).");
+  return values;
 }
 
-function readMonth(value) {
-  if (value === null || value === "") return null;
-  const month = Number(value);
-  if (!Number.isInteger(month) || month < 1 || month > 12) throw badRequest("Invalid month.");
-  return month;
-}
-
-function readReportMonth(value) {
-  if (value === null || value === "") return { year: null, month: null };
-  const match = /^(\d{4})-(\d{2})$/.exec(value);
-  if (!match) throw badRequest("Invalid report month (use YYYY-MM).");
-  return { year: readYear(match[1]), month: readMonth(match[2]) };
-}
-
-// SQL condition + arguments limiting a YYYY-MM-DD column to a year and/or month.
-// Year (with or without month) uses a date range; a month alone means that month in every year.
-function dateWhere(column, year, month) {
-  if (year !== null && month !== null) {
-    const next = month === 12 ? `${year + 1}-01-01` : `${year}-${pad(month + 1)}-01`;
-    return { sql: [`${column} >= ?`, `${column} < ?`], args: [`${year}-${pad(month)}-01`, next] };
+// SQL condition + arguments limiting a YYYY-MM-DD column to any of the years and any of the months.
+// Nothing picked = all; months without a year mean those months in every year.
+const oneOf = (expression, values) => `${expression} IN (${values.map(() => "?").join(", ")})`;
+function dateWhere(column, years, months) {
+  const sql = [];
+  const args = [];
+  if (years.length) {
+    sql.push(`(${years.map(() => `(${column} >= ? AND ${column} < ?)`).join(" OR ")})`);
+    args.push(...years.flatMap((year) => [`${year}-01-01`, `${year + 1}-01-01`]));
   }
-  if (year !== null) return { sql: [`${column} >= ?`, `${column} < ?`], args: [`${year}-01-01`, `${year + 1}-01-01`] };
-  if (month !== null) return { sql: [`substr(${column}, 6, 2) = ?`], args: [pad(month)] };
-  return { sql: [], args: [] };
+  if (months.length) {
+    sql.push(oneOf(`substr(${column}, 6, 2)`, months));
+    args.push(...months.map(pad));
+  }
+  return { sql, args };
 }
 
 const plain = (rows) => rows.map((row) => ({ ...row }));
@@ -58,7 +55,7 @@ const countOrders = (condition) => `SUM(CASE WHEN o.id IS NOT NULL AND ${conditi
 // One pass: each campaign is joined to its orders once and every count comes from that join.
 // orders_0_7 … orders_31_plus split coupons_applied by days after the Live Date (they add up to it).
 export async function listCouponReport(db, query) {
-  const live = dateWhere("c.live_date", readYear(query.get("year")), readMonth(query.get("month")));
+  const live = dateWhere("c.live_date", readYears(query), readMonths(query));
   const where = ["c.live_date IS NOT NULL", "c.live_date <> ''", "c.coupon_code IS NOT NULL", "TRIM(c.coupon_code) <> ''", ...live.sql];
   return plain(await db.all(`
     SELECT c.id AS campaign_id, c.influencer_name, c.profile_url, c.live_date, c.video_link, c.coupon_code,
@@ -85,7 +82,7 @@ export async function listCouponReport(db, query) {
 // category_name = the order's own category, or the campaign's when the order has none.
 // order_category = the order's own category only (blank when none), for the City × Category matrix.
 export async function listOrdersReport(db, query) {
-  const live = dateWhere("c.live_date", readYear(query.get("year")), readMonth(query.get("month")));
+  const live = dateWhere("c.live_date", readYears(query), readMonths(query));
   const where = ["c.live_date IS NOT NULL", "c.live_date <> ''", "c.coupon_code IS NOT NULL", "TRIM(c.coupon_code) <> ''", ...live.sql];
   return plain(await db.all(`
     SELECT o.id, o.customer_name, o.mobile, o.order_id, o.order_date, o.booking_date, TRIM(o.city) AS city,
@@ -271,9 +268,9 @@ export async function redeemMonthReport(db, query) {
 
 // Section 2 — one row per ad per report_date, with the campaign details the page shows and filters on.
 export async function listAdsReport(db, query) {
-  const live = dateWhere("c.live_date", readYear(query.get("year")), readMonth(query.get("month")));
-  const reportMonth = readReportMonth(query.get("report_month"));
-  const report = dateWhere("m.report_date", reportMonth.year, reportMonth.month);
+  const live = dateWhere("c.live_date", readYears(query), readMonths(query));
+  const reportMonths = readReportMonths(query);
+  const report = { sql: reportMonths.length ? [oneOf("substr(m.report_date, 1, 7)", reportMonths)] : [], args: reportMonths };
   return plain(await db.all(`
     SELECT m.id, m.platform, m.campaign_id, c.influencer_name, c.profile_url,
            c.live_date AS inf_live_date, c.video_link, m.perf_live_date, v.editor_output_url,

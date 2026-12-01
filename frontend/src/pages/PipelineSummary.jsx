@@ -25,7 +25,7 @@ import {
 } from "../utils/workflows";
 import ApprovalDialog from "../components/ApprovalDialog";
 import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
-import { SearchableSelect, SearchableMultiSelect } from "../components/SearchableFilter";
+import { SearchableMultiSelect } from "../components/SearchableFilter";
 
 /*
  * Pipeline Summary — where every campaign stands in approval, editor and perf, and who acts next.
@@ -684,8 +684,8 @@ export default function PipelineSummary() {
 
   // Needs Action filters
   const [daysFilter, setDaysFilter] = useState("all"); // all | 3 | 7 | 14
-  const [stageFilter, setStageFilter] = useState("");
-  const [actorFilter, setActorFilter] = useState("");
+  const [stageFilters, setStageFilters] = useState([]);
+  const [actorFilters, setActorFilters] = useState([]);
 
   const [drill, setDrill] = useState(null); // { title, rows }
   const [dialog, setDialog] = useState(null); // { type, campaign }
@@ -766,10 +766,10 @@ export default function PipelineSummary() {
   const items = useMemo(() => {
     return allItems
       .filter((i) => daysFilter === "all" || (i.days ?? 0) > threshold)
-      .filter((i) => !stageFilter || i.stage === stageFilter)
-      .filter((i) => !actorFilter || i.actor === actorFilter)
+      .filter((i) => !stageFilters.length || stageFilters.includes(i.stage))
+      .filter((i) => !actorFilters.length || actorFilters.includes(i.actor))
       .sort((a, b) => (b.days ?? -1) - (a.days ?? -1));
-  }, [allItems, daysFilter, threshold, stageFilter, actorFilter]);
+  }, [allItems, daysFilter, threshold, stageFilters, actorFilters]);
   // 10 rows a page (client side); back to page 1 when the filters change.
   // Click a column name to sort; sorted before paging. Unsorted = Days waiting, highest first.
   const itemsSort = useTableSort(items, (i, key) => (key === "profile" ? i.row.influencer_name : i[key]));
@@ -980,9 +980,9 @@ export default function PipelineSummary() {
                 </button>
               ))}
             </div>
-            <SearchableSelect label="Stage" showLabel={false} value={stageFilter} onChange={setStageFilter} allLabel="All stages"
+            <SearchableMultiSelect label="Stage" showLabel={false} selected={stageFilters} onChange={setStageFilters} allLabel="All stages"
               options={stageOptions} triggerClass={compactSelect} />
-            <SearchableSelect label="Waiting on" showLabel={false} value={actorFilter} onChange={setActorFilter} allLabel="Waiting on: everyone"
+            <SearchableMultiSelect label="Waiting on" showLabel={false} selected={actorFilters} onChange={setActorFilters} allLabel="Waiting on: everyone"
               options={actorOptions} triggerClass={compactSelect} />
             <button type="button" className="rounded-md px-2 py-1 text-[10px] font-semibold text-slate-500 transition hover:bg-slate-50 hover:text-brand-700" onClick={exportNeedsAction}>
               Export CSV

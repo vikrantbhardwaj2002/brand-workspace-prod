@@ -20,7 +20,7 @@ export const CAMPAIGN_MONTH = `(CASE WHEN ${IS_ISO} THEN substr(${DATE}, 6, 2) W
   MONTH_KEYS.map((key, i) => `WHEN '${key}' THEN '${String(i + 1).padStart(2, "0")}'`).join(" ")
 } END END)`;
 
-function readList(query, plural, single, min, max, label) {
+export function readList(query, plural, single, min, max, label) {
   const raw = [query.get(plural), query.get(single)].filter((v) => v !== null && v !== "").join(",");
   if (!raw) return [];
   const values = raw.split(",").map((part) => part.trim()).filter(Boolean).map(Number);

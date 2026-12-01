@@ -5,7 +5,7 @@ import {
 } from "../utils/api";
 import { downloadCsv } from "../utils/csv";
 import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
-import { SearchableSelect, SearchableMultiSelect } from "../components/SearchableFilter";
+import { SearchableMultiSelect } from "../components/SearchableFilter";
 import { SortableTh, useTableSort } from "../components/SortableHeader";
 
 // Influencer Performance (view only)
@@ -152,8 +152,8 @@ const NO_STATUS = "(No status)";
 const statusOf = (row) => String(row.order_status ?? "").trim().toUpperCase() || NO_STATUS;
 
 // Default: this year, all months. "Clear filters" goes back to this.
-const NO_CAMPAIGN_FILTERS = { year: String(THIS_YEAR), month: "", category: "", region: "", name: "", profileUrl: "" };
-const NO_AD_FILTERS = { reportMonth: "", funnel: "", location: "", adFormat: "" };
+const NO_CAMPAIGN_FILTERS = { years: [String(THIS_YEAR)], months: [], categories: [], regions: [], name: "", profileUrl: "" };
+const NO_AD_FILTERS = { reportMonths: [], funnels: [], locations: [], adFormats: [] };
 const NO_ORDER_FILTERS = { statuses: [], coupons: [], payments: [] };
 const NO_PAYMENT = "(No payment source)";
 // Payment source as shown in the filter: trimmed, blank → "(No payment source)".
@@ -249,6 +249,8 @@ function formatCell(row, column) {
 // Only http(s) links are opened; anything else is shown as plain text.
 const safeUrl = (value) => (/^https?:\/\//i.test(String(value ?? "").trim()) ? String(value).trim() : "");
 
+// Multi-select filter: nothing ticked = all. Trimmed like the options (optionsOf).
+const isPicked = (list, value) => list.length === 0 || list.includes(String(value ?? "").trim());
 const contains = (value, term) => String(value ?? "").toLowerCase().includes(term);
 const optionsOf = (rows, key) =>
   [...new Set(rows.map((row) => String(row[key] ?? "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
@@ -295,10 +297,6 @@ const smallButton = "h-[30px] rounded-lg border border-slate-200 bg-white px-3 t
 const exportButton = "h-[30px] rounded-lg border border-brand-600 bg-brand-600 px-3 text-[10px] font-bold text-white transition hover:brightness-95 disabled:opacity-50";
 
 // Dropdown filters with a search box (components/SearchableFilter.jsx).
-function SelectFilter({ label, value, onChange, allLabel, options }) {
-  return <SearchableSelect label={label} value={value} onChange={onChange} allLabel={allLabel} options={options} triggerClass={selectClass} />;
-}
-
 function SearchFilter({ label, value, onChange, placeholder }) {
   return (
     <label className="flex flex-col gap-1.5">
@@ -731,17 +729,17 @@ export default function InfluencerPerformance() {
   const setOrderFilter = (key) => (value) => setOrderFilters((current) => ({ ...current, [key]: value }));
 
   // Server side: only the date filters.
-  const coupons = useReport(getCouponReport, { year: filters.year, month: filters.month }, "The coupon report could not be loaded.");
-  const orders = useReport(getOrdersReport, { year: filters.year, month: filters.month }, "Customer orders could not be loaded.");
-  const ads = useReport(getAdsReport, { year: filters.year, month: filters.month, report_month: adFilters.reportMonth }, "Meta Ads performance could not be loaded.");
+  const coupons = useReport(getCouponReport, { years: filters.years, months: filters.months }, "The coupon report could not be loaded.");
+  const orders = useReport(getOrdersReport, { years: filters.years, months: filters.months }, "Customer orders could not be loaded.");
+  const ads = useReport(getAdsReport, { years: filters.years, months: filters.months, report_months: adFilters.reportMonths }, "Meta Ads performance could not be loaded.");
 
   // Client side: campaign filters (both sections), ad filters (section 2).
   const matchesCampaign = useMemo(() => {
     const name = filters.name.trim().toLowerCase();
     const profile = filters.profileUrl.trim().toLowerCase();
     return (row) =>
-      (!filters.category || row.category === filters.category) &&
-      (!filters.region || row.region === filters.region) &&
+      isPicked(filters.categories, row.category) &&
+      isPicked(filters.regions, row.region) &&
       (!name || contains(row.influencer_name, name)) &&
       (!profile || contains(row.profile_url, profile));
   }, [filters]);
@@ -750,9 +748,9 @@ export default function InfluencerPerformance() {
   const adRows = useMemo(
     () => ads.rows.filter((row) =>
       matchesCampaign(row) &&
-      (!adFilters.funnel || row.funnel === adFilters.funnel) &&
-      (!adFilters.location || row.location === adFilters.location) &&
-      (!adFilters.adFormat || row.ad_format === adFilters.adFormat)),
+      isPicked(adFilters.funnels, row.funnel) &&
+      isPicked(adFilters.locations, row.location) &&
+      isPicked(adFilters.adFormats, row.ad_format)),
     [ads.rows, adFilters, matchesCampaign]
   );
 
@@ -811,7 +809,7 @@ export default function InfluencerPerformance() {
   const adFormatOptions = useMemo(() => optionsOf(ads.rows, "ad_format"), [ads.rows]);
 
   const hasCampaignFilters = Object.entries(filters).some(([key, v]) => String(v).trim() !== String(NO_CAMPAIGN_FILTERS[key]));
-  const hasAdFilters = Object.values(adFilters).some(Boolean);
+  const hasAdFilters = Object.values(adFilters).some((list) => list.length > 0);
   const recordCount = (n) => `${n} record${n === 1 ? "" : "s"}`;
 
   return (
@@ -832,12 +830,12 @@ export default function InfluencerPerformance() {
           {hasCampaignFilters && <button type="button" className={smallButton} onClick={() => setFilters(NO_CAMPAIGN_FILTERS)}>Clear filters</button>}
         </div>
         <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 sm:px-5 lg:grid-cols-6">
-          <SelectFilter label="Category" value={filters.category} onChange={setFilter("category")} allLabel="All categories" options={categoryOptions} />
-          <SelectFilter label="Month" value={filters.month} onChange={setFilter("month")} allLabel="All months" options={MONTHS} />
-          <SelectFilter label="Year" value={filters.year} onChange={setFilter("year")} allLabel="All years" options={YEARS} />
+          <MultiSelectFilter label="Category" selected={filters.categories} onChange={setFilter("categories")} allLabel="All categories" options={categoryOptions} />
+          <MultiSelectFilter label="Month" selected={filters.months} onChange={setFilter("months")} allLabel="All months" options={MONTHS} />
+          <MultiSelectFilter label="Year" selected={filters.years} onChange={setFilter("years")} allLabel="All years" options={YEARS} />
           <SearchFilter label="Influencer Name" value={filters.name} onChange={setFilter("name")} placeholder="Search influencer…" />
           <SearchFilter label="Profile URL" value={filters.profileUrl} onChange={setFilter("profileUrl")} placeholder="Search profile URL…" />
-          <SelectFilter label="Region" value={filters.region} onChange={setFilter("region")} allLabel="All regions" options={regionOptions} />
+          <MultiSelectFilter label="Region" selected={filters.regions} onChange={setFilter("regions")} allLabel="All regions" options={regionOptions} />
         </div>
         <div className="px-4 pb-3 text-[10px] text-slate-400 sm:px-5">Month and year filter on the campaign's Live Date. These filters apply to both sections.</div>
       </section>
@@ -866,10 +864,10 @@ export default function InfluencerPerformance() {
           {hasAdFilters && <button type="button" className={smallButton} onClick={() => setAdFilters(NO_AD_FILTERS)}>Clear ad filters</button>}
         </div>
         <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4 sm:px-5">
-          <SelectFilter label="Funnel" value={adFilters.funnel} onChange={setAdFilter("funnel")} allLabel="All funnels" options={funnelOptions} />
-          <SelectFilter label="Location" value={adFilters.location} onChange={setAdFilter("location")} allLabel="All locations" options={locationOptions} />
-          <SelectFilter label="Ad Format" value={adFilters.adFormat} onChange={setAdFilter("adFormat")} allLabel="All formats" options={adFormatOptions} />
-          <SelectFilter label="Report Month" value={adFilters.reportMonth} onChange={setAdFilter("reportMonth")} allLabel="All report months" options={REPORT_MONTHS} />
+          <MultiSelectFilter label="Funnel" selected={adFilters.funnels} onChange={setAdFilter("funnels")} allLabel="All funnels" options={funnelOptions} />
+          <MultiSelectFilter label="Location" selected={adFilters.locations} onChange={setAdFilter("locations")} allLabel="All locations" options={locationOptions} />
+          <MultiSelectFilter label="Ad Format" selected={adFilters.adFormats} onChange={setAdFilter("adFormats")} allLabel="All formats" options={adFormatOptions} />
+          <MultiSelectFilter label="Report Month" selected={adFilters.reportMonths} onChange={setAdFilter("reportMonths")} allLabel="All report months" options={REPORT_MONTHS} />
         </div>
         <div className="px-4 pb-3 text-[10px] text-slate-400 sm:px-5">These filters apply to Meta Ads Performance only.</div>
       </section>

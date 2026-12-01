@@ -11,7 +11,7 @@ import Pagination, { usePagination, useVisibleRows } from "../components/Paginat
 import { SortableTh, useTableSort } from "../components/SortableHeader";
 import { EDITOR_STATUS, PERF_STATUS, STATUS_DIALOG_CONFIG, adRightsExpiry, daysUntil, isReadyToGoLive, lockedLabel, shownStatus, statusOptions } from "../utils/workflows";
 import { downloadCsv } from "../utils/csv";
-import { SearchableSelect } from "../components/SearchableFilter";
+import { SearchableMultiSelect } from "../components/SearchableFilter";
 
 const MONTHS = [
   ["01", "January"], ["02", "February"], ["03", "March"], ["04", "April"],
@@ -149,15 +149,15 @@ function AdRightsExpiry({ date }) {
 export default function EditingGoLive() {
   const [campaigns, setCampaigns] = useState([]);
 
-  const [categoryFilter, setCategoryFilter] = useState("");
-  const [monthFilter, setMonthFilter] = useState("");
-  const [yearFilter, setYearFilter] = useState(CURRENT_YEAR); // default: this year, all months
+  const [categoryFilters, setCategoryFilters] = useState([]);
+  const [monthFilters, setMonthFilters] = useState([]);
+  const [yearFilters, setYearFilters] = useState([CURRENT_YEAR]); // default: this year, all months
   const [nameFilter, setNameFilter] = useState("");
 
   // NEW: Editor Assigned To filter
-  const [editorFilter, setEditorFilter] = useState("");
-  const [editorStatusFilter, setEditorStatusFilter] = useState("");
-  const [perfStatusFilter, setPerfStatusFilter] = useState("");
+  const [editorFilters, setEditorFilters] = useState([]);
+  const [editorStatusFilters, setEditorStatusFilters] = useState([]);
+  const [perfStatusFilters, setPerfStatusFilters] = useState([]);
 
 
   const [loading, setLoading] = useState(true);
@@ -177,7 +177,7 @@ export default function EditingGoLive() {
 
     try {
       const [rows, me] = await Promise.all([
-        getEditingGoLiveCampaigns({ year: yearFilter, month: monthFilter }),
+        getEditingGoLiveCampaigns({ years: yearFilters, months: monthFilters }),
         getCurrentUser(),
       ]);
       if (requestId !== latestLoad.current) return; // an older period answered late
@@ -194,7 +194,7 @@ export default function EditingGoLive() {
     } finally {
       if (requestId === latestLoad.current) setLoading(false);
     }
-  }, [yearFilter, monthFilter]);
+  }, [yearFilters, monthFilters]);
 
   useEffect(() => {
     loadCampaigns();
@@ -207,12 +207,12 @@ export default function EditingGoLive() {
     [campaigns]
   );
 
-  // Last 5 years (+ the picked one): the loaded rows only hold the picked period, so they cannot list the years.
+  // Last 5 years (+ any picked): the loaded rows only hold the picked period, so they cannot list the years.
   const yearOptions = useMemo(
     () =>
-      [...new Set([...Array.from({ length: 5 }, (_, i) => String(Number(CURRENT_YEAR) - i)), yearFilter].filter(Boolean))]
+      [...new Set([...Array.from({ length: 5 }, (_, i) => String(Number(CURRENT_YEAR) - i)), ...yearFilters])]
         .sort((a, b) => b.localeCompare(a)),
-    [yearFilter]
+    [yearFilters]
   );
 
   // NEW: Automatically get unique editor names
@@ -238,13 +238,13 @@ export default function EditingGoLive() {
         index,
       }))
       .filter(({ campaign }) => {
-        if (categoryFilter && campaign.category !== categoryFilter)
+        if (categoryFilters.length && !categoryFilters.includes(campaign.category))
           return false;
 
-        if (yearFilter && yearOf(campaign) !== yearFilter)
+        if (yearFilters.length && !yearFilters.includes(yearOf(campaign)))
           return false;
 
-        if (monthFilter && monthOf(campaign) !== monthFilter)
+        if (monthFilters.length && !monthFilters.includes(monthOf(campaign)))
           return false;
 
         if (
@@ -257,32 +257,33 @@ export default function EditingGoLive() {
 
         // NEW: Filter by assigned editor
         if (
-          editorFilter &&
-          campaign.editor_assigned_to !== editorFilter
+          editorFilters.length &&
+          !editorFilters.includes(campaign.editor_assigned_to)
         )
           return false;
 
-        if (editorStatusFilter && shownStatus(campaign, "editor") !== editorStatusFilter)
+        if (editorStatusFilters.length && !editorStatusFilters.includes(shownStatus(campaign, "editor")))
           return false;
 
         // "Pending" lists only what perf can put live now: videos of a dropped campaign are left out.
-        if (perfStatusFilter === PERF_STATUS.PENDING)
-          return isReadyToGoLive(campaign);
-
-        if (perfStatusFilter && shownStatus(campaign, "perf") !== perfStatusFilter)
+        if (
+          perfStatusFilters.length &&
+          !perfStatusFilters.some((status) =>
+            status === PERF_STATUS.PENDING ? isReadyToGoLive(campaign) : shownStatus(campaign, "perf") === status)
+        )
           return false;
 
         return true;
       });
   }, [
     campaigns,
-    categoryFilter,
-    monthFilter,
-    yearFilter,
+    categoryFilters,
+    monthFilters,
+    yearFilters,
     nameFilter,
-    editorFilter,
-    editorStatusFilter,
-    perfStatusFilter,
+    editorFilters,
+    editorStatusFilters,
+    perfStatusFilters,
   ]);
 
   const kpis = useMemo(() => {
@@ -316,13 +317,13 @@ export default function EditingGoLive() {
 
   // NEW: Include editor filter in active filter check
   const hasActiveFilters = Boolean(
-    categoryFilter ||
-    monthFilter ||
-    yearFilter !== CURRENT_YEAR || // this year is the default, not an extra filter
+    categoryFilters.length ||
+    monthFilters.length ||
+    yearFilters.join() !== CURRENT_YEAR || // this year is the default, not an extra filter
     nameFilter.trim() ||
-    editorFilter ||
-    editorStatusFilter ||
-    perfStatusFilter
+    editorFilters.length ||
+    editorStatusFilters.length ||
+    perfStatusFilters.length
   );
 
   const dialogCampaign = useMemo(
@@ -337,23 +338,24 @@ export default function EditingGoLive() {
   );
 
   function resetFilters() {
-    setCategoryFilter("");
-    setMonthFilter("");
-    setYearFilter(CURRENT_YEAR);
+    setCategoryFilters([]);
+    setMonthFilters([]);
+    setYearFilters([CURRENT_YEAR]);
     setNameFilter("");
 
     // NEW: Reset editor filter
-    setEditorFilter("");
-    setEditorStatusFilter("");
-    setPerfStatusFilter("");
+    setEditorFilters([]);
+    setEditorStatusFilters([]);
+    setPerfStatusFilters([]);
   }
 
   // Perf "Pending" opens every period, so a ready video of an earlier year is not missed.
-  function choosePerfStatus(status) {
-    setPerfStatusFilter(status);
-    if (status !== PERF_STATUS.PENDING) return;
-    setMonthFilter("");
-    setYearFilter("");
+  // Only when "Pending" is newly ticked: changing the other statuses leaves the period alone.
+  function choosePerfStatuses(statuses) {
+    setPerfStatusFilters(statuses);
+    if (perfStatusFilters.includes(PERF_STATUS.PENDING) || !statuses.includes(PERF_STATUS.PENDING)) return;
+    setMonthFilters([]);
+    setYearFilters([]);
   }
 
   // The dialog sends one new step: { status, comment, ...extras }.
@@ -448,22 +450,22 @@ export default function EditingGoLive() {
 
         <div className="grid grid-cols-2 gap-3 p-4 sm:px-5 lg:grid-cols-4">
 
-          <SearchableSelect label="Category" value={categoryFilter} onChange={setCategoryFilter} allLabel="All categories"
+          <SearchableMultiSelect label="Category" selected={categoryFilters} onChange={setCategoryFilters} allLabel="All categories"
             options={categoryOptions} triggerClass={selectClass} />
 
-          <SearchableSelect label="Editor Assigned To" value={editorFilter} onChange={setEditorFilter} allLabel="All Editors"
+          <SearchableMultiSelect label="Editor Assigned To" selected={editorFilters} onChange={setEditorFilters} allLabel="All Editors"
             options={editorOptions} triggerClass={selectClass} />
 
-          <SearchableSelect label="Editor Status" value={editorStatusFilter} onChange={setEditorStatusFilter} allLabel="All editor statuses"
+          <SearchableMultiSelect label="Editor Status" selected={editorStatusFilters} onChange={setEditorStatusFilters} allLabel="All editor statuses"
             options={EDITOR_STATUS_OPTIONS} triggerClass={selectClass} />
 
-          <SearchableSelect label="Perf Status" value={perfStatusFilter} onChange={choosePerfStatus} allLabel="All perf statuses"
+          <SearchableMultiSelect label="Perf Status" selected={perfStatusFilters} onChange={choosePerfStatuses} allLabel="All perf statuses"
             options={PERF_STATUS_OPTIONS} triggerClass={selectClass} />
 
-          <SearchableSelect label="Month" value={monthFilter} onChange={setMonthFilter} allLabel="All months"
+          <SearchableMultiSelect label="Month" selected={monthFilters} onChange={setMonthFilters} allLabel="All months"
             options={MONTHS} triggerClass={selectClass} />
 
-          <SearchableSelect label="Year" value={yearFilter} onChange={setYearFilter} allLabel="All years"
+          <SearchableMultiSelect label="Year" selected={yearFilters} onChange={setYearFilters} allLabel="All years"
             options={yearOptions} triggerClass={selectClass} />
 
           <label className="flex flex-col gap-1.5">

@@ -484,7 +484,12 @@ test("Influencer Performance: Meta Ads rows carry campaign details; dates filter
 
   assert.deepEqual(sample((await api.get("/influencer-performance/ads?year=2026&month=2")).body), [1003]);
   assert.deepEqual(sample((await api.get("/influencer-performance/ads?report_month=2026-01")).body), [1001]);
+  // Lists: any of the picked years / months / report months.
+  assert.deepEqual(sample((await api.get("/influencer-performance/ads?years=2025,2026&months=1,2")).body), [1001, 1003]);
+  assert.deepEqual(sample((await api.get("/influencer-performance/ads?report_months=2025-01,2026-01")).body), [1001]);
   assert.equal((await api.get("/influencer-performance/ads?month=13")).status, 400);
+  assert.equal((await api.get("/influencer-performance/ads?months=1,13")).status, 400);
+  assert.equal((await api.get("/influencer-performance/ads?report_months=2026-01,2026-13")).status, 400);
   assert.equal((await api.get("/influencer-performance/ads?report_month=2026-1")).status, 400);
 });
 

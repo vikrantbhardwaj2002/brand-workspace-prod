@@ -94,7 +94,7 @@ export { getViews, saveViews } from "./savedViews.js"; // frontend-only config, 
 
 /* ── EDITING & GO-LIVE ───────────────────────────────────────────────────────── */
 
-export const getEditingGoLiveCampaigns = ({ year, month } = {}) => get(`/editing-go-live${queryString({ year, month })}`);
+export const getEditingGoLiveCampaigns = ({ years, months } = {}) => get(`/editing-go-live${queryString({ years, months })}`);
 
 /* ── AD VIDEOS (Home, Editing & Go-Live, Pipeline Summary) ────────────────────── */
 
@@ -116,10 +116,10 @@ export const getPipelineCampaign = (campaignId) => get(`/pipeline-summary/${id(c
 
 /* ── INFLUENCER PERFORMANCE ───────────────────────────────────────────────────── */
 
-export const getCouponReport = ({ year, month }) => get(`/influencer-performance/coupons${queryString({ year, month })}`);
-export const getAdsReport = ({ year, month, report_month }) =>
-  get(`/influencer-performance/ads${queryString({ year, month, report_month })}`);
-export const getOrdersReport = ({ year, month }) => get(`/influencer-performance/orders${queryString({ year, month })}`);
+export const getCouponReport = ({ years, months }) => get(`/influencer-performance/coupons${queryString({ years, months })}`);
+export const getAdsReport = ({ years, months, report_months }) =>
+  get(`/influencer-performance/ads${queryString({ years, months, report_months })}`);
+export const getOrdersReport = ({ years, months }) => get(`/influencer-performance/orders${queryString({ years, months })}`);
 // Coupon Insights (lifetime; the page filters do not apply).
 export const getCouponTrend = ({ date_by }) => get(`/influencer-performance/coupon-trend${queryString({ date_by })}`);
 export const getTopCampaigns = ({ rank_by }) => get(`/influencer-performance/top-campaigns${queryString({ rank_by })}`);
