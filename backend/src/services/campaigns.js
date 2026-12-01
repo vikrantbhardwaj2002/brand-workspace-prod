@@ -345,6 +345,7 @@ const toEditingGoLiveRow = (campaign, video) => ({
   date: campaign.date,
   category: campaign.category,
   content_type: campaign.content_type,
+  live_date: campaign.live_date, // the influencer's post; ad rights run from it
   ad_rights_days: campaign.ad_rights_days,
 });
 export async function listEditingGoLive(db, query, me) {

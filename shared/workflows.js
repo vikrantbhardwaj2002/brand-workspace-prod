@@ -27,25 +27,27 @@ export const WORKFLOWS = {
       "Rejected":  {},
       "Dropped":   {},
     },
+    // Reachable from every stage that is not final, by these roles (whoever acts at that stage).
+    anyStage: { to: ["Dropped"], by: ["influencer_lead"] },
   },
 
   editor: {
     statusKey:   "editor_status",
     historyKey:  "editor_status_history",
-    sentToKey:   "editor_approval_sent_to",  // editor lead it was last sent to (not editor_assigned_to)
+    sentToKey:   "editor_approval_sent_to",  // influencer lead it was last sent to (not editor_assigned_to)
     default:     "Pending",
     extraFields: ["editor_output_url"],     // captured with every editor-status activity
     FLOW: {
       "Pending":           { by: ["editor"],      next: ["WIP", "Dropped"] },
       "WIP":               { by: ["editor"],      next: ["Sent for approval", "Dropped"] },
-      "Sent for approval": { by: ["editor_lead"], next: ["Closed", "Changes Requested", "WIP", "Dropped"], fields: ["sent_to", "editor_output_url"] },
+      "Sent for approval": { by: ["influencer_lead"], next: ["Closed", "Changes Requested", "WIP", "Dropped"], fields: ["sent_to", "editor_output_url"] },
       "Changes Requested": { by: ["editor"],      next: ["WIP", "Dropped"] },
       "Editor Changed":    { by: ["editor"],      next: ["WIP", "Dropped"], fields: ["new_editor_id"] },
       "Closed":  {},
       "Dropped": {},
     },
     // Reachable from every stage that is not final, by these roles (whoever acts at that stage).
-    anyStage: { to: "Editor Changed", by: ["influencer_lead"] },
+    anyStage: { to: ["Editor Changed","Dropped"], by: ["influencer_lead"] },
   },
 
   perf: {
@@ -88,6 +90,8 @@ export const isWorkflowOpen = (c, key) => {
   return !gate || currentStage(c, gate.workflow) === gate.status;
 };
 
+const NOT_APPLICABLE = "Not applicable";
+
 // Label to show instead of the status while a workflow is not open, "" when it is open:
 // "Waiting for editing" while the other workflow can still reach the opening status,
 // "Not applicable" once it ended somewhere else (e.g. editor Dropped → perf never starts).
@@ -95,7 +99,17 @@ export const lockedLabel = (c, key) => {
   const gate = WORKFLOWS[key]?.opensWhen;
   if (!gate || isWorkflowOpen(c, key)) return "";
   const gateStep = WORKFLOWS[gate.workflow].FLOW[currentStage(c, gate.workflow)] ?? {};
-  return gateStep.next?.length ? gate.waitingLabel : "Not applicable";
+  return gateStep.next?.length ? gate.waitingLabel : NOT_APPLICABLE;
+};
+
+// The status a table shows for a workflow: its locked label while it is not open, else its status.
+export const shownStatus = (c, key) => lockedLabel(c, key) || currentStage(c, key) || "";
+
+// Every value shownStatus can return, in workflow order (the options of a status filter).
+export const statusOptions = (key) => {
+  const { FLOW, opensWhen } = WORKFLOWS[key];
+  const statuses = Object.keys(FLOW);
+  return opensWhen ? [opensWhen.waitingLabel, ...statuses, NOT_APPLICABLE] : statuses;
 };
 
 // Workflows that start when workflow `key` moves to `to` (editor → Closed starts perf).
@@ -108,6 +122,15 @@ export const isFinalStage = (c, key) => {
   return Boolean(stage) && !(WORKFLOWS[key].FLOW[stage]?.next?.length);
 };
 
+// The workflow's `anyStage` statuses THIS user can choose now ([] when the stage is final or the role may not).
+const anyStagesFor = (c, key, roles) => {
+  const { anyStage } = WORKFLOWS[key];
+  const step = WORKFLOWS[key].FLOW[currentStage(c, key)] ?? {};
+  const userRoles = toRoles(roles);
+  if (!anyStage || !step.next?.length) return [];
+  return userRoles.includes(ADMIN_ROLE) || anyStage.by.some((r) => userRoles.includes(r)) ? anyStage.to : [];
+};
+
 // Statuses THIS user can choose next (empty list = no actions for their role).
 export const nextStages = (c, key, roles) => {
   if (!isWorkflowOpen(c, key)) return [];
@@ -115,9 +138,7 @@ export const nextStages = (c, key, roles) => {
   const userRoles = toRoles(roles);
   const canAct = userRoles.includes(ADMIN_ROLE) || (step.by ?? []).some((r) => userRoles.includes(r));
   const stages = canAct ? [...(step.next ?? [])] : [];
-  const { anyStage } = WORKFLOWS[key];
-  if (anyStage && step.next?.length && (userRoles.includes(ADMIN_ROLE) || anyStage.by.some((r) => userRoles.includes(r)))) stages.push(anyStage.to);
-  return stages;
+  return [...new Set([...stages, ...anyStagesFor(c, key, userRoles)])]; // a status in both lists shows once
 };
 
 /* ---- Ad Videos: the editor and perf workflows run on an ad video, approval on the campaign ---- */
@@ -127,21 +148,23 @@ export const canManageAdVideos = (roles) => toRoles(roles).some((r) => r === ADM
 
 // Statuses THIS user can choose next on an ad video. Like nextStages, plus: an editor's own steps
 // belong to the assigned editor (admin can help), and a video without an editor can only be dropped.
+// `anyStage` statuses do not depend on who the editor is, so the influencer lead can always drop an open video.
 // "Editor Changed" needs an editor to replace and an Approved / Live campaign.
 export const nextVideoStages = (video, key, user) => {
   const roles = toRoles(user?.roles ?? user?.role);
   const all = nextStages(video, key, roles);
   if (key !== "editor") return all;
-  const changeTo = WORKFLOWS.editor.anyStage.to;
+  const changeTo = EDITOR_STATUS.EDITOR_CHANGED;
+  const always = anyStagesFor(video, key, roles).filter((s) => s !== changeTo);
   const canChange = all.includes(changeTo) && video.editor_assigned_to_id && APPROVED_STAGES.includes(video.campaign_approval_status);
   const change = canChange ? [changeTo] : [];
   const stages = all.filter((s) => s !== changeTo);
   const step = WORKFLOWS[key].FLOW[currentStage(video, key)] ?? {};
   if (!step.by?.includes("editor")) return [...stages, ...change];
   const isAdmin = roles.includes(ADMIN_ROLE);
-  if (!video.editor_assigned_to_id) return isAdmin ? stages.filter((s) => s === EDITOR_STATUS.DROPPED) : [];
+  if (!video.editor_assigned_to_id) return always;
   const isOwn = isAdmin || String(user?.id) === String(video.editor_assigned_to_id);
-  return [...(isOwn ? stages : []), ...change];
+  return [...(isOwn ? stages : always), ...change];
 };
 
 // Counts of a campaign's ad videos. Dropped videos are left out of the total.
@@ -196,7 +219,7 @@ export const STATUS_GROUPS = {
   editor: [
     { key: "pending",         label: "To do",             statuses: ["Pending", "Changes Requested", "Editor Changed"], tip: "Editor status is Pending, Changes Requested or Editor Changed: not started, sent back, or given to a new editor." },
     { key: "wip",             label: "In progress",       statuses: ["WIP"],                          tip: "WIP: the editor is working on it." },
-    { key: "with_lead",       label: "Sent for approval", statuses: ["Sent for approval"],            tip: "Sent to the editor lead for approval." },
+    { key: "with_lead",       label: "Sent for approval", statuses: ["Sent for approval"],            tip: "Sent to the influencer lead for approval." },
     { key: "closed",          label: "Completed",         statuses: ["Closed"],                       tip: "Closed: editing is done." },
     { key: "dropped",         label: "Dropped",           statuses: ["Dropped"],                      tip: "Editing was dropped." },
   ],
@@ -208,6 +231,28 @@ export const statusGroup = (c, key) => {
   return STATUS_GROUPS[key]?.find((g) => g.statuses.includes(stage))?.key ?? null;
 };
 
+// An ad video the perf team can put live now: editing is Closed, perf is Pending and its campaign is
+// still approved (a campaign can be dropped after its video was edited).
+export const isReadyToGoLive = (video) =>
+  shownStatus(video, "perf") === PERF_STATUS.PENDING && APPROVED_STAGES.includes(video.campaign_approval_status);
+
+// Ad Rights Expiry Date ("YYYY-MM-DD") of an ad video: influencer live date + ad rights days, e.g. 2026-12-01 + 30 → 2026-12-31.
+// `live_date` is the campaign's (the influencer's post), not per_live_date (the ad on Meta).
+// "" when either value is missing (0 days = no rights) or the video is dropped. Never stored, so it cannot go out of date.
+// Worked out in UTC calendar days, so a time zone cannot move it.
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const adRightsExpiry = (video) => {
+  const days = Number(video.ad_rights_days);
+  const liveDate = String(video.live_date ?? "");
+  if ([PERF_STATUS.DROPPED, NOT_APPLICABLE].includes(shownStatus(video, "perf")) || !(days > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(liveDate)) return "";
+  const expiry = new Date(Date.parse(`${liveDate}T00:00:00Z`) + days * DAY_MS);
+  return Number.isNaN(expiry.getTime()) ? "" : expiry.toISOString().slice(0, 10);
+};
+
+// Days from today (this computer's calendar date) to the expiry date: 0 = expires today, negative = expired.
+export const daysUntil = (date, now = new Date()) =>
+  Math.round((Date.parse(`${date}T00:00:00Z`) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / DAY_MS);
+
 export const isLive = (c) => currentStage(c, "approval") === APPROVAL_STATUS.LIVE;
 // A campaign's ads are live when at least one of its ad videos is (a row without ad_videos is one ad video).
 export const isAdsLive = (c) => (c.ad_videos ? c.ad_videos.some((v) => v.perf_team_status === PERF_STATUS.LIVE) : currentStage(c, "perf") === PERF_STATUS.LIVE);
@@ -216,7 +261,7 @@ export const IN_APPROVAL_PIPELINE = ["Pending", "Changes Requested", "Sent for a
 export const inApprovalPipeline = (c) => IN_APPROVAL_PIPELINE.includes(currentStage(c, "approval"));
 
 // A step that sends the work back to the doer, per workflow (counted as "Sent back").
-// Editor: Changes Requested, or the editor lead moving Sent for approval → WIP. Perf: Rejected.
+// Editor: Changes Requested, or the influencer lead moving Sent for approval → WIP. Perf: Rejected.
 export const isSendBack = (key, previousStatus, status) => {
   if (key === "approval") return status === "Changes Requested";
   if (key === "editor") return status === "Changes Requested" || (previousStatus === "Sent for approval" && status === "WIP");

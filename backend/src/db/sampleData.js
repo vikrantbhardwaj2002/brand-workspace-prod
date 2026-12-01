@@ -69,10 +69,10 @@ const baseCampaigns = [
         status: "Sent for approval",
         created_at: "2026-01-06T16:00:00+05:30",
         editor_output_url: "https://drive.google.com/file/d/edit-reels/view",
-        sent_to: "Editor Lead",
+        sent_to: "Influencer Lead",
       },
       {
-        user: "Editor Lead",
+        user: "Influencer Lead",
         comment: "Looks great — closed",
         status: "Closed",
         created_at: "2026-01-07T11:15:00+05:30",
@@ -119,7 +119,7 @@ const baseCampaigns = [
     ],
     perf_team_history: [
       {
-        user: "Editor Lead",
+        user: "Influencer Lead",
         comment: "Editing closed – ready for perf team",
         status: "Pending",
         created_at: "2026-01-07T11:15:00+05:30",
@@ -280,10 +280,10 @@ const baseCampaigns = [
         status: "Sent for approval",
         created_at: "2026-02-02T15:00:00+05:30",
         editor_output_url: "https://drive.google.com/file/d/edit-janikaaparmar/view",
-        sent_to: "Editor Lead",
+        sent_to: "Influencer Lead",
       },
       {
-        user: "Editor Lead",
+        user: "Influencer Lead",
         comment: "Tighten the hook",
         status: "Changes Requested",
         created_at: "2026-02-03T10:30:00+05:30",
@@ -302,10 +302,10 @@ const baseCampaigns = [
         status: "Sent for approval",
         created_at: "2026-02-04T17:00:00+05:30",
         editor_output_url: "https://drive.google.com/file/d/edit-janikaaparmar/view",
-        sent_to: "Editor Lead",
+        sent_to: "Influencer Lead",
       },
       {
-        user: "Editor Lead",
+        user: "Influencer Lead",
         comment: "Approved and closed",
         status: "Closed",
         created_at: "2026-02-05T12:00:00+05:30",
@@ -352,7 +352,7 @@ const baseCampaigns = [
     ],
     perf_team_history: [
       {
-        user: "Editor Lead",
+        user: "Influencer Lead",
         comment: "Editing closed – ready for perf team",
         status: "Pending",
         created_at: "2026-02-05T12:00:00+05:30",
@@ -433,10 +433,10 @@ const baseCampaigns = [
         status: "Sent for approval",
         created_at: "2026-01-24T16:00:00+05:30",
         editor_output_url: "https://drive.google.com/file/d/edit-jayantttt_t/view",
-        sent_to: "Editor Lead",
+        sent_to: "Influencer Lead",
       },
       {
-        user: "Editor Lead",
+        user: "Influencer Lead",
         comment: "Colour grade is off",
         status: "Changes Requested",
         created_at: "2026-01-25T10:00:00+05:30",
@@ -653,10 +653,10 @@ const baseCampaigns = [
         status: "Sent for approval",
         created_at: "2026-01-23T14:00:00+05:30",
         editor_output_url: "https://drive.google.com/file/d/edit-masalatriptea/view",
-        sent_to: "Editor Lead",
+        sent_to: "Influencer Lead",
       },
       {
-        user: "Editor Lead",
+        user: "Influencer Lead",
         comment: "Closed",
         status: "Closed",
         created_at: "2026-01-24T09:30:00+05:30",
@@ -703,7 +703,7 @@ const baseCampaigns = [
     ],
     perf_team_history: [
       {
-        user: "Editor Lead",
+        user: "Influencer Lead",
         comment: "Editing closed – ready for perf team",
         status: "Pending",
         created_at: "2026-01-24T09:30:00+05:30",

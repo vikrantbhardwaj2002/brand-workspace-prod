@@ -244,9 +244,9 @@ test("activities follow the workflow rules and keep status = last history row", 
   assert.deepEqual(res.body.approval_history.map((e) => e.status), ["Pending", "Sent for approval", "Approved", "Live"]);
   // Live is final
   assert.equal((await as("admin").post(path, { workflow: "approval", status: "Dropped", comment: "x" })).status, 403);
-  // Approved → Dropped (sample campaign 1004 is Approved)
-  assert.equal((await as("lead").post("/campaigns/1004/activities", { workflow: "approval", status: "Dropped", comment: "x" })).status, 403);
-  res = await as("admin").post("/campaigns/1004/activities", { workflow: "approval", status: "Dropped", comment: "Influencer backed out" });
+  // Approved → Dropped (sample campaign 1004 is Approved): the influencer lead and admin can, an editor cannot
+  assert.equal((await as("editor").post("/campaigns/1004/activities", { workflow: "approval", status: "Dropped", comment: "x" })).status, 403);
+  res = await as("lead").post("/campaigns/1004/activities", { workflow: "approval", status: "Dropped", comment: "Influencer backed out" });
   assert.equal(res.status, 200);
   assert.equal(res.body.approval_status, "Dropped");
 
@@ -286,13 +286,14 @@ test("ad videos: added by the lead after approval, own editor, own editor and pe
   assert.equal((await step("perf", one, { workflow: "perf", status: "Live", per_live_date: "2026-12-05" })).status, 403);
 
   assert.equal((await step("editor", one, { workflow: "editor", status: "WIP" })).body.editor_status, "WIP");
-  const editorLead = await userId("Editor Lead");
-  const send = { workflow: "editor", status: "Sent for approval", sent_to: editorLead };
+  const lead = await userId("Influencer Lead");
+  const send = { workflow: "editor", status: "Sent for approval", sent_to: lead };
   assert.equal((await step("editor", one, send)).status, 400); // output URL required
   assert.equal((await step("editor", one, { ...send, sent_to: priya, editor_output_url: "https://drive/x" })).status, 400); // an editor cannot review
-  assert.equal((await step("editor", one, { ...send, editor_output_url: "https://drive/x" })).body.editor_approval_sent_to, "Editor Lead");
-  let res = await step("editorLead", one, { workflow: "editor", status: "Closed", sent_to: priya });
-  assert.equal(res.body.editor_approval_sent_to, "Editor Lead"); // other stages ignore sent_to
+  assert.equal((await step("editor", one, { ...send, editor_output_url: "https://drive/x" })).body.editor_approval_sent_to, "Influencer Lead");
+  assert.equal((await step("editorLead", one, { workflow: "editor", status: "Closed" })).status, 403); // only the influencer lead approves
+  let res = await step("lead", one, { workflow: "editor", status: "Closed", sent_to: priya });
+  assert.equal(res.body.editor_approval_sent_to, "Influencer Lead"); // other stages ignore sent_to
   assert.equal(res.body.editor_status_history.at(-1).sent_to, "");
   assert.equal(res.body.perf_team_status, "Pending");
   assert.deepEqual(res.body.perf_team_history.map((h) => h.status), ["Pending"]);
@@ -318,7 +319,7 @@ test("ad videos: added by the lead after approval, own editor, own editor and pe
 
   // from every open stage, here Sent for approval: link and "Send to" are cleared, the lead cannot close it
   await step("admin", two, { workflow: "editor", status: "WIP" });
-  await step("admin", two, { workflow: "editor", status: "Sent for approval", sent_to: editorLead, editor_output_url: "https://drive/old" });
+  await step("admin", two, { workflow: "editor", status: "Sent for approval", sent_to: lead, editor_output_url: "https://drive/old" });
   res = await step("lead", two, change);
   assert.equal(res.status, 200);
   assert.equal(res.body.editor_status, "Editor Changed");
@@ -593,12 +594,12 @@ test("Pipeline Summary: one slim row per campaign; counts match /campaigns; sinc
   }
 
   // editor: Sent for approval → WIP counts as sent back; WIP since = that step
-  const editorLead = (await api.get("/users/roles")).body.find((u) => u.roles.includes("editor_lead"));
+  const lead = (await api.get("/users/roles")).body.find((u) => u.roles.includes("influencer_lead"));
   const campaignId = await approvedCampaign("Pipeline Test");
   const video = (await api.post(`/campaigns/${campaignId}/ad-videos`, { editor_id: await userId("Priya Mehta") })).body;
   const path = `/ad-videos/${video.id}/activities`;
   await api.post(path, { workflow: "editor", status: "WIP", comment: "start" });
-  await api.post(path, { workflow: "editor", status: "Sent for approval", comment: "done", sent_to: editorLead.user_id, editor_output_url: "https://drive/x" });
+  await api.post(path, { workflow: "editor", status: "Sent for approval", comment: "done", sent_to: lead.user_id, editor_output_url: "https://drive/x" });
   const back = await api.post(path, { workflow: "editor", status: "WIP", comment: "redo" });
   assert.equal(back.status, 200);
   const row = (await api.get("/pipeline-summary")).body.find((r) => r.id === campaignId);

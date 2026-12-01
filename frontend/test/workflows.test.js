@@ -31,8 +31,8 @@ test("Editor Changed: influencer lead and admin only, from every stage that is n
 
 test("Editor Changed needs an editor to replace and an approved campaign", () => {
   const lead = user("influencer_lead");
-  assert.deepEqual(nextVideoStages(video({ editor_assigned_to_id: null }), "editor", lead), []);
-  assert.deepEqual(nextVideoStages(video({ campaign_approval_status: APPROVAL_STATUS.DROPPED }), "editor", lead), []);
+  assert.deepEqual(nextVideoStages(video({ editor_assigned_to_id: null }), "editor", lead), [EDITOR_STATUS.DROPPED]);
+  assert.deepEqual(nextVideoStages(video({ campaign_approval_status: APPROVAL_STATUS.DROPPED }), "editor", lead), [EDITOR_STATUS.DROPPED]);
 });
 
 test("an editor's steps belong to the assigned editor", () => {

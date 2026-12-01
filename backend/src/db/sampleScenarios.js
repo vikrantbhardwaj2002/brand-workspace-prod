@@ -202,21 +202,21 @@ function editorHistory(def, start) {
     h.push(step(editor, "WIP", at(day, "17:00"), "Took over the edit", { editor_output_url: "" }));
   }
   if (status === "WIP") return h;
-  if (status === "Dropped") return [...h, step("Editor Lead", "Dropped", at(addDays(day, 1), "17:00"), "Raw footage unusable", { editor_output_url: "" })];
+  if (status === "Dropped") return [...h, step("Influencer Lead", "Dropped", at(addDays(day, 1), "17:00"), "Raw footage unusable", { editor_output_url: "" })];
   day = addDays(day, 1);
-  h.push(step(editor, "Sent for approval", at(day, "16:00"), "First cut ready for review", { editor_output_url: output, sent_to: "Editor Lead" }));
+  h.push(step(editor, "Sent for approval", at(day, "16:00"), "First cut ready for review", { editor_output_url: output, sent_to: "Influencer Lead" }));
   if (def.leadSentBack) { // the lead moves it straight back to WIP (counts as sent back)
-    h.push(step("Editor Lead", "WIP", at(day, "18:00"), "Logo is missing at the end", { editor_output_url: output }));
-    h.push(step(editor, "Sent for approval", at(day, "20:00"), "Logo added", { editor_output_url: output, sent_to: "Editor Lead" }));
+    h.push(step("Influencer Lead", "WIP", at(day, "18:00"), "Logo is missing at the end", { editor_output_url: output }));
+    h.push(step(editor, "Sent for approval", at(day, "20:00"), "Logo added", { editor_output_url: output, sent_to: "Influencer Lead" }));
   }
   if (status === "Sent for approval") return h;
   if (status === "Changes Requested" || def.editorChanges) {
-    h.push(step("Editor Lead", "Changes Requested", at(day, "18:30"), "Colour grade is too warm", { editor_output_url: output }));
+    h.push(step("Influencer Lead", "Changes Requested", at(day, "18:30"), "Colour grade is too warm", { editor_output_url: output }));
     if (status === "Changes Requested") return h;
     h.push(step(editor, "WIP", at(day, "19:00"), "Fixing the colour grade", { editor_output_url: "" }));
-    h.push(step(editor, "Sent for approval", at(day, "21:00"), "Second cut ready", { editor_output_url: output, sent_to: "Editor Lead" }));
+    h.push(step(editor, "Sent for approval", at(day, "21:00"), "Second cut ready", { editor_output_url: output, sent_to: "Influencer Lead" }));
   }
-  h.push(step("Editor Lead", "Closed", at(addDays(day, 1), "11:15"), "Looks great — closed", { editor_output_url: output }));
+  h.push(step("Influencer Lead", "Closed", at(addDays(day, 1), "11:15"), "Looks great — closed", { editor_output_url: output }));
   return h;
 }
 
@@ -224,7 +224,7 @@ function editorHistory(def, start) {
 function perfHistory(def, closedDay) {
   if (!def.perf) return [[], ""];
   const ads = def.adsName ?? `YM_${def.name.split(" ")[0]}_${def.service.replace(/[^A-Za-z0-9]+/g, "")}_${def.id}`;
-  const h = [step("Editor Lead", "Pending", at(closedDay, "11:15"), "Editing closed – ready for perf team", { per_live_date: "", ads_name: "" })];
+  const h = [step("Influencer Lead", "Pending", at(closedDay, "11:15"), "Editing closed – ready for perf team", { per_live_date: "", ads_name: "" })];
   const liveDay = addDays(closedDay, 3);
   const live = () => step("Perf Team", "Live", at(liveDay), "Ads live on Meta", { per_live_date: liveDay, ads_name: ads });
   switch (def.perf) {
@@ -327,7 +327,7 @@ const EXTRA_AD_VIDEOS = {
   // every ad video is live, three different editors
   1013: [{ note: "15 sec", editor: "Karan Verma", status: "Closed", perf: "Live", start: "2026-01-05" },
          { note: "Hindi voice-over", editor: "Priya Mehta", status: "Closed", perf: "Live", start: "2026-01-20" }],
-  // rejected ad that is pending again · sent back by the editor lead, waiting for approval again
+  // rejected ad that is pending again · sent back by the influencer lead, waiting for approval again
   1015: [{ note: "Square format", editor: "Aarav Sharma", status: "Closed", perf: "Rejected → Pending", start: "2026-03-02" },
          { note: "Story format", editor: "Karan Verma", status: "Sent for approval", leadSentBack: true, start: "2026-11-21" }],
   // closed after changes, ad not live yet · long note

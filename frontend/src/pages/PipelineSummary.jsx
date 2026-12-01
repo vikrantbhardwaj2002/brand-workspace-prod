@@ -163,7 +163,7 @@ function summarize(rows) {
 
 /* ── Needs Action: one item per waiting point (a campaign can wait at several) ── */
 
-const ROLE_LABEL = { editor_lead: "Editor lead", perf_team: "Perf team", influencer_lead: "Influencer lead" };
+const ROLE_LABEL = { perf_team: "Perf team", influencer_lead: "Influencer lead" };
 
 function needsActionItems(rows) {
   const items = [];
@@ -197,7 +197,7 @@ function needsActionItems(rows) {
       } else if (e === EDITOR_STATUS.SENT_FOR_APPROVAL) {
         addVideo(v.editor_approval_sent_to
           ? { stage: "Editor · Sent for approval", actor: v.editor_approval_sent_to, since: v.editor_since, sentBack: v.editor_sent_back, dialog: "editor" }
-          : { stage: "Editor · Sent for approval", actor: ROLE_LABEL.editor_lead, actorRole: "editor_lead", since: v.editor_since, sentBack: v.editor_sent_back, dialog: "editor" });
+          : { stage: "Editor · Sent for approval", actor: ROLE_LABEL.influencer_lead, actorRole: "influencer_lead", since: v.editor_since, sentBack: v.editor_sent_back, dialog: "editor" });
       }
 
       // Perf exists only after editor status is Closed. It does not wait for the influencer's post to be live.

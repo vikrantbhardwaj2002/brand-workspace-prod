@@ -9,7 +9,7 @@ import {
 import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
 import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
 import { SortableTh, useTableSort } from "../components/SortableHeader";
-import { EDITOR_STATUS, STATUS_DIALOG_CONFIG, lockedLabel } from "../utils/workflows";
+import { EDITOR_STATUS, PERF_STATUS, STATUS_DIALOG_CONFIG, adRightsExpiry, daysUntil, isReadyToGoLive, lockedLabel, shownStatus, statusOptions } from "../utils/workflows";
 import { downloadCsv } from "../utils/csv";
 import { SearchableSelect } from "../components/SearchableFilter";
 
@@ -20,6 +20,10 @@ const MONTHS = [
 ];
 
 const DIALOG_CONFIG = STATUS_DIALOG_CONFIG;
+
+// Status filter options come from the workflow rules; perf also lists its "Waiting for editing" / "Not applicable" labels.
+const EDITOR_STATUS_OPTIONS = statusOptions("editor");
+const PERF_STATUS_OPTIONS = statusOptions("perf");
 
 const campaignId = (campaign, index) =>
   String(campaign.id ?? index);
@@ -52,6 +56,7 @@ const CSV_COLUMNS = [
   ["Ads Name", (v) => v.ads_name],
   ["Per Live Date", (v) => (lockedLabel(v, "perf") ? "" : v.per_live_date)],
   ["Ad Rights Days", (v) => v.ad_rights_days],
+  ["Ad Rights Expiry Date", (v) => adRightsExpiry(v)],
 ];
 
 const exportCsv = (rows) => downloadCsv(
@@ -125,6 +130,22 @@ function statusBadgeClass(status) {
   }
 }
 
+// Expiry date, with red "Expired" after it and amber "X days left" in its last 7 days (the expiry date included).
+function AdRightsExpiry({ date }) {
+  if (!date) return "—";
+  const left = daysUntil(date);
+  return (
+    <>
+      {displayDate(date)}
+      {left < 7 && (
+        <div className={`mt-0.5 text-[9px] font-bold ${left < 0 ? "text-rose-600" : "text-amber-600"}`}>
+          {left < 0 ? "Expired" : left === 0 ? "Expires today" : `${left} day${left === 1 ? "" : "s"} left`}
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function EditingGoLive() {
   const [campaigns, setCampaigns] = useState([]);
 
@@ -135,6 +156,8 @@ export default function EditingGoLive() {
 
   // NEW: Editor Assigned To filter
   const [editorFilter, setEditorFilter] = useState("");
+  const [editorStatusFilter, setEditorStatusFilter] = useState("");
+  const [perfStatusFilter, setPerfStatusFilter] = useState("");
 
 
   const [loading, setLoading] = useState(true);
@@ -239,6 +262,16 @@ export default function EditingGoLive() {
         )
           return false;
 
+        if (editorStatusFilter && shownStatus(campaign, "editor") !== editorStatusFilter)
+          return false;
+
+        // "Pending" lists only what perf can put live now: videos of a dropped campaign are left out.
+        if (perfStatusFilter === PERF_STATUS.PENDING)
+          return isReadyToGoLive(campaign);
+
+        if (perfStatusFilter && shownStatus(campaign, "perf") !== perfStatusFilter)
+          return false;
+
         return true;
       });
   }, [
@@ -248,6 +281,8 @@ export default function EditingGoLive() {
     yearFilter,
     nameFilter,
     editorFilter,
+    editorStatusFilter,
+    perfStatusFilter,
   ]);
 
   const kpis = useMemo(() => {
@@ -259,7 +294,7 @@ export default function EditingGoLive() {
 
       if (status === EDITOR_STATUS.CLOSED) completed += 1;
 
-      if ([EDITOR_STATUS.PENDING, EDITOR_STATUS.WIP, EDITOR_STATUS.EDITOR_CHANGED].includes(status))
+      if (isReadyToGoLive(campaign))
         pending += 1;
     }
 
@@ -272,6 +307,7 @@ export default function EditingGoLive() {
     const perfLocked = lockedLabel(campaign, "perf");
     if (key === "perf_team_status") return perfLocked || campaign.perf_team_status;
     if (key === "per_live_date") return perfLocked ? "" : campaign.per_live_date;
+    if (key === "ad_rights_expiry") return adRightsExpiry(campaign);
     if (key === "campaign_id" || key === "video_no" || key === "ad_rights_days") return campaign[key] === "" || campaign[key] == null ? null : Number(campaign[key]);
     return campaign[key];
   });
@@ -284,7 +320,9 @@ export default function EditingGoLive() {
     monthFilter ||
     yearFilter !== CURRENT_YEAR || // this year is the default, not an extra filter
     nameFilter.trim() ||
-    editorFilter
+    editorFilter ||
+    editorStatusFilter ||
+    perfStatusFilter
   );
 
   const dialogCampaign = useMemo(
@@ -306,6 +344,16 @@ export default function EditingGoLive() {
 
     // NEW: Reset editor filter
     setEditorFilter("");
+    setEditorStatusFilter("");
+    setPerfStatusFilter("");
+  }
+
+  // Perf "Pending" opens every period, so a ready video of an earlier year is not missed.
+  function choosePerfStatus(status) {
+    setPerfStatusFilter(status);
+    if (status !== PERF_STATUS.PENDING) return;
+    setMonthFilter("");
+    setYearFilter("");
   }
 
   // The dialog sends one new step: { status, comment, ...extras }.
@@ -406,6 +454,12 @@ export default function EditingGoLive() {
           <SearchableSelect label="Editor Assigned To" value={editorFilter} onChange={setEditorFilter} allLabel="All Editors"
             options={editorOptions} triggerClass={selectClass} />
 
+          <SearchableSelect label="Editor Status" value={editorStatusFilter} onChange={setEditorStatusFilter} allLabel="All editor statuses"
+            options={EDITOR_STATUS_OPTIONS} triggerClass={selectClass} />
+
+          <SearchableSelect label="Perf Status" value={perfStatusFilter} onChange={choosePerfStatus} allLabel="All perf statuses"
+            options={PERF_STATUS_OPTIONS} triggerClass={selectClass} />
+
           <SearchableSelect label="Month" value={monthFilter} onChange={setMonthFilter} allLabel="All months"
             options={MONTHS} triggerClass={selectClass} />
 
@@ -463,7 +517,7 @@ export default function EditingGoLive() {
           </div>
 
           <div className="mt-1.5 text-[10px] text-slate-400">
-            Ad videos with editor status “Pending”, “Editor Changed” or “WIP”
+            Editing closed, perf status “Pending”, campaign not dropped
           </div>
         </div>
 
@@ -499,6 +553,7 @@ export default function EditingGoLive() {
                   <SortableTh sortKey="ads_name" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Ads Name</SortableTh>
                   <SortableTh sortKey="per_live_date" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Per Live Date</SortableTh>
                   <SortableTh sortKey="ad_rights_days" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Ad Rights Days</SortableTh>
+                  <SortableTh sortKey="ad_rights_expiry" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Ad Rights Expiry Date</SortableTh>
                 </tr>
               </thead>
 
@@ -595,6 +650,9 @@ export default function EditingGoLive() {
                     </td>
                     <td className="px-4 py-3">
                       {campaign.ad_rights_days ?? "—"}
+                    </td>
+                    <td className="px-4 py-3">
+                      <AdRightsExpiry date={adRightsExpiry(campaign)} />
                     </td>
                   </tr>
                   );

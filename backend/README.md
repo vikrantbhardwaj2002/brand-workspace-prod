@@ -71,7 +71,7 @@ database can decode every password. Older plain-text rows are encoded on start-u
 |---|---|---|
 | `admin@yesmadam.com` | `admin123` | influencer, influencer_lead, admin |
 | `lead@yesmadam.com` | `demo123` | influencer_lead |
-| `editorlead@yesmadam.com` | `demo123` | editor_lead |
+| `editorlead@yesmadam.com` | `demo123` | editor_lead (no workflow steps: influencer leads approve edits) |
 | `perf@yesmadam.com` | `demo123` | perf_team |
 | `priya.mehta@yesmadam.com` (and every person in the sample data, `first.last@yesmadam.com`) | `demo123` | POCs: influencer · editors: editor |
 
@@ -184,8 +184,10 @@ frontend uses, so the UI and the server can never disagree:
 ```
 APPROVAL   Pending →(influencer) Sent for approval →(influencer_lead) Approved / Changes Requested / Rejected / Dropped
            Approved (= "Locked") →(influencer) Live / Dropped   — Live = the influencer's post is live
-EDITOR     Pending →(editor) WIP →(editor) Sent for approval →(editor_lead) Closed / Changes Requested / WIP / Dropped
+           any open stage →(influencer_lead) Dropped
+EDITOR     Pending →(editor) WIP →(editor) Sent for approval →(influencer_lead) Closed / Changes Requested / WIP / Dropped
            any open stage →(influencer_lead) Editor Changed →(new editor) WIP / Dropped
+           any open stage →(influencer_lead) Dropped
 PERF TEAM  (starts only when EDITOR is Closed)  Pending →(perf_team) Live / Rejected / Dropped
            Live → Dropped · Rejected → Pending / Dropped · Dropped is final
            EDITOR Dropped → perf never starts (shown as "Not applicable")

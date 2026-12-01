@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { WORKFLOWS, currentStage, nextStages, addActivity } from "../utils/workflows";
+import { APPROVAL_STATUS, WORKFLOWS, currentStage, nextStages, addActivity } from "../utils/workflows";
 import { toastError, toastSuccess } from "../utils/toast";
 import SendToField, { useSendTo } from "./SendToField";
 import StageFields, { useStageFields } from "./StageFields";
@@ -51,7 +51,9 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
   const sendTo = useSendTo(campaign, workflowKey, status); // "Send to" person for "Sent for approval"
   const stageFields = useStageFields(campaign, workflowKey, status); // "Live": Live date + Video link
 
-  useEffect(() => { setStatus(options[0] ?? ""); }, [options]);
+  // "Dropped" is never pre-selected: it must be chosen on purpose.
+  const firstOption = options.find((o) => o !== APPROVAL_STATUS.DROPPED) ?? "";
+  useEffect(() => { setStatus(firstOption); }, [options, firstOption]);
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape" && !saving) onClose?.(); };
     document.addEventListener("keydown", onKey);
@@ -64,6 +66,10 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
     e.preventDefault();
     if (saving) return;
     setError("");
+    if (!status) {
+      setError("Choose a status.");
+      return;
+    }
     try {
       // Same rule check the server runs; shows the problem inline before any API call.
       // (also checks the stage fields, e.g. Live date + Video link for "Live")
@@ -161,6 +167,7 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
                   <label className="flex flex-col gap-1.5">
                     <span className="text-[10px] font-bold text-slate-600">Approval status</span>
                     <select value={status} onChange={(e) => { setStatus(e.target.value); setError(""); }} className="h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10">
+                      {!firstOption && <option value="">Choose a status</option>}
                       {options.map((o) => <option key={o} value={o}>{o}</option>)}
                     </select>
                   </label>
