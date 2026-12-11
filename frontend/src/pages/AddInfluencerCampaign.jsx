@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createCampaign, getCurrentUser, getAgencies } from "../utils/api";
 import useServiceCatalog from "../hooks/useServiceCatalog";
 import { toastError, toastSuccess } from "../utils/toast";
+import PostsEditor, { emptyPost, postsPayload, postsProblem } from "../components/PostsEditor";
 
 function getLocalDateValue() {
   const now = new Date();
@@ -11,12 +12,9 @@ function getLocalDateValue() {
 
 const CAMPAIGN_FIELDS = [
   { key: "date", label: "Date", type: "date" },
-  { key: "platform", label: "Platform", type: "select", options: ["Instagram", "YouTube", "Others"] },
   { key: "poc", label: "POC", type: "readonly" },
   { key: "influencer_name", label: "Influencer Name", type: "text", required: true },
   { key: "region", label: "Region", type: "select", options: ["DNCR", "BHMP", "KCSGA"] },
-  { key: "profile_url", label: "Profile URL", type: "url" },
-  { key: "follower_count", label: "Follower Count", type: "number", min: 0, step: 1 },
   { key: "city", label: "City", type: "text", maxLength: 25 },
   {
     key: "content_type",
@@ -41,27 +39,28 @@ const CAMPAIGN_FIELDS = [
 ];
 
 // Keep the form in a natural order and group related fields so users can complete it section by section.
+// Section 02 is Posts (PostsSection below): what the influencer delivers comes right after who they are.
+const POSTS_AFTER_SECTION = "campaign-influencer";
 const CAMPAIGN_SECTIONS = [
   {
     id: "campaign-influencer",
     number: "01",
     title: "Influencer Details",
-    description: "Campaign date, platform and influencer profile information.",
+    description: "Campaign date and influencer information. Platforms and profiles are added per post below.",
     fields: [
-      "date", "platform", "poc", "region", "influencer_name", "profile_url",
-      "follower_count", "city", "mobile", "gender", "language",
+      "date", "poc", "region", "influencer_name", "city", "mobile", "gender", "language",
     ],
   },
   {
     id: "content-service",
-    number: "02",
+    number: "03",
     title: "Content & Service",
     description: "Content format, category, service and cohort.",
     fields: ["content_type", "category", "services", "cohort"],
   },
   {
     id: "cost-audience",
-    number: "03",
+    number: "04",
     title: "Cost & Audience",
     description: "Campaign costs, audience split and influencer classification.",
     fields: [
@@ -73,7 +72,6 @@ const CAMPAIGN_SECTIONS = [
 
 const FIELD_BY_KEY = Object.fromEntries(CAMPAIGN_FIELDS.map((field) => [field.key, field]));
 const NUMERIC_FIELDS = new Set([
-  "follower_count",
   "influencer_fee",
   "agency_fee",
   "other_cost",
@@ -85,7 +83,6 @@ const FIELD_CLASS = "h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-w
 
 // Pre-selected values for a new campaign (the user can still change them).
 const FIELD_DEFAULTS = {
-  platform: "Instagram",
   gender: "Female",
 };
 
@@ -261,9 +258,40 @@ function CampaignField({ field, value, onChange, dynamicOptions, disabled = fals
   );
 }
 
+// Section 02 — Posts: what the influencer delivers for this one cost (components/PostsEditor.jsx).
+function PostsSection({ posts, onChange }) {
+  return (
+    <section
+      id="campaign-posts"
+      aria-labelledby="campaign-posts-title"
+      className="relative scroll-mt-5 overflow-visible rounded-xl border border-slate-200 bg-white shadow-[0_3px_14px_rgba(37,33,58,0.025)]"
+    >
+      <div className="flex items-start gap-3 border-b border-slate-100 px-4 py-4 sm:px-5">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-[10px] font-extrabold text-brand-700 ring-1 ring-inset ring-brand-100">
+          02
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h2 id="campaign-posts-title" className="text-[13px] font-bold text-slate-800">Posts</h2>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-semibold text-slate-500">{posts.length} {posts.length === 1 ? "post" : "posts"}</span>
+          </div>
+          <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
+            Everything the influencer posts for this one cost, e.g. an Instagram reel, an Instagram story and a YouTube video, with the date each is due. Live date, link and views are added per post once it goes live.
+          </p>
+        </div>
+      </div>
+      <div className="px-4 py-5 sm:px-5">
+        <PostsEditor posts={posts} onChange={onChange} idPrefix="campaign-post" />
+      </div>
+    </section>
+  );
+}
+
 export default function AddInfluencerCampaign({ onNavigate }) {
   const [currentUser, setCurrentUser] = useState({ name: "Workspace User" });
   const [values, setValues] = useState(() => createEmptyValues("Workspace User"));
+  // One campaign (one cost) → its posts: e.g. Instagram reel + Instagram story + YouTube video.
+  const [posts, setPosts] = useState(() => [emptyPost()]);
   const [loadingUser, setLoadingUser] = useState(true);
   const [agencies, setAgencies] = useState([]);
   const [loadingAgencies, setLoadingAgencies] = useState(true);
@@ -342,6 +370,7 @@ export default function AddInfluencerCampaign({ onNavigate }) {
         payload[key] = String(values[key] ?? "").trim();
       }
     });
+    payload.posts = postsPayload(posts);
 
 
     return payload;
@@ -370,11 +399,19 @@ export default function AddInfluencerCampaign({ onNavigate }) {
       }
     }
 
+    const postError = postsProblem(posts);
+    if (postError) {
+      setError(postError);
+      scrollToSection("campaign-posts");
+      return;
+    }
+
     setSaving(true); // locks every field until the API answers
     try {
       await createCampaign(buildPayload());
       toastSuccess("Campaign details saved successfully.");
       setValues(createEmptyValues(currentUser.name)); // success → reset the form
+      setPosts([emptyPost()]);
       window.scrollTo({ top: 0, behavior: "smooth" });
       window.setTimeout(() => onNavigate?.("/"), 850);
     } catch (saveError) {
@@ -385,11 +422,11 @@ export default function AddInfluencerCampaign({ onNavigate }) {
   }
 
   return (
-    <section className="mx-auto w-full max-w-[1400px] px-3.5 py-6 text-ink-800 sm:px-5 md:px-[3.5%] md:py-8">
+    <section className="mx-auto w-full max-w-[1400px] px-3 py-4 text-ink-800 sm:px-4 md:px-[2.5%] md:py-6">
       <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-slate-500">Campaign management</div>
-          <h1 className="mb-1.5 mt-2 text-[20px] font-bold tracking-[-0.35px] text-ink-800 md:text-[23px]">Add Campaign Details</h1>
+          <h1 className="mb-1 mt-1 text-[18px] font-bold tracking-[-0.3px] text-ink-800 md:text-[20px]">Add Campaign Details</h1>
           <p className="m-0 max-w-[720px] text-xs leading-relaxed text-slate-500">
             Add the campaign and influencer information below.
           </p>
@@ -397,13 +434,13 @@ export default function AddInfluencerCampaign({ onNavigate }) {
         <span className="rounded-full border border-brand-100 bg-brand-50 px-3 py-2 text-[10px] font-bold tracking-wide text-brand-700">NEW CAMPAIGN</span>
       </div>
 
-      {error && <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] text-rose-700" role="alert">{error}</div>}
+      {error && <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700" role="alert">{error}</div>}
 
       <form onSubmit={handleSubmit} aria-busy={saving}>
        <fieldset className="form-lock space-y-4" disabled={saving}>
         {CAMPAIGN_SECTIONS.map((section) => (
+          <React.Fragment key={section.id}>
           <section
-            key={section.id}
             id={section.id}
             aria-labelledby={`${section.id}-title`}
             className="relative scroll-mt-5 overflow-visible rounded-xl border border-slate-200 bg-white shadow-[0_3px_14px_rgba(37,33,58,0.025)]"
@@ -457,13 +494,17 @@ export default function AddInfluencerCampaign({ onNavigate }) {
               })}
             </div>
           </section>
+          {section.id === POSTS_AFTER_SECTION && (
+            <PostsSection posts={posts} onChange={(next) => { setPosts(next); setError(""); }} />
+          )}
+          </React.Fragment>
         ))}
 
         <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div className="max-w-[620px]">
             <p className="m-0 text-[10px] font-semibold text-slate-600">Before saving</p>
             <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
-              Influencer Name is required. POC is auto-filled. Total cost, audit details and the first "Pending" approval stage are generated by the system. Ad videos are added after approval.
+              Influencer Name and a platform for every post are required. POC is auto-filled. Total cost, audit details and the first "Pending" approval stage are generated by the system. Ad videos are added after approval.
             </p>
           </div>
           <div className="flex w-full items-center gap-2 sm:w-auto">

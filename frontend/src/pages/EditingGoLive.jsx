@@ -5,6 +5,7 @@ import {
   getEditingGoLiveCampaigns,
   getCurrentUser,
   addAdVideoActivity,
+  updateAdVideoAds,
 } from "../utils/api";
 import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
 import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
@@ -24,6 +25,18 @@ const DIALOG_CONFIG = STATUS_DIALOG_CONFIG;
 // Status filter options come from the workflow rules; perf also lists its "Waiting for editing" / "Not applicable" labels.
 const EDITOR_STATUS_OPTIONS = statusOptions("editor");
 const PERF_STATUS_OPTIONS = statusOptions("perf");
+
+// Ad Rights filter: by the Ad Rights Expiry Date (live date + ad rights days), as the table cell shows it.
+// The expiry date itself counts as "Expiring" (Expires today); "Expired" starts the day after.
+const AD_RIGHTS_OPTIONS = [
+  ["expired", "Expired"], ["expiring", "Expiring in 7 days"], ["active", "Active"], ["none", "No expiry date"],
+];
+function adRightsState(video) {
+  const date = adRightsExpiry(video);
+  if (!date) return "none";
+  const left = daysUntil(date);
+  return left < 0 ? "expired" : left < 7 ? "expiring" : "active";
+}
 
 const campaignId = (campaign, index) =>
   String(campaign.id ?? index);
@@ -54,6 +67,7 @@ const CSV_COLUMNS = [
   ["Editor Output", (v) => v.editor_output_url],
   ["Perf Team Status", (v) => lockedLabel(v, "perf") || v.perf_team_status],
   ["Ads Name", (v) => v.ads_name],
+  ["Ads Code", (v) => v.ads_code],
   ["Per Live Date", (v) => (lockedLabel(v, "perf") ? "" : v.per_live_date)],
   ["Ad Rights Days", (v) => v.ad_rights_days],
   ["Ad Rights Expiry Date", (v) => adRightsExpiry(v)],
@@ -68,6 +82,66 @@ const exportCsv = (rows) => downloadCsv(
 const CURRENT_YEAR = String(new Date().getFullYear());
 const yearOf = (campaign) => dateParts(campaign.date).year;
 const monthOf = (campaign) => dateParts(campaign.date).month;
+
+// ── Filters in the link ─────────────────────────────────────────────────────
+// e.g. /editing-go-live?adRights=expired&perfStatus=Live&year=all — several values comma separated.
+// A filter missing from the link keeps its default (year missing = this year; year=all = all years).
+// Values the page does not know are dropped, so a mistyped link never breaks the page.
+const optionValue = (o) => (Array.isArray(o) ? o[0] : o && typeof o === "object" ? o.value : o);
+const MONTH_VALUES = MONTHS.map(optionValue);
+const AD_RIGHTS_VALUES = AD_RIGHTS_OPTIONS.map(optionValue);
+const EDITOR_STATUS_VALUES = EDITOR_STATUS_OPTIONS.map(optionValue);
+const PERF_STATUS_VALUES = PERF_STATUS_OPTIONS.map(optionValue);
+
+function readUrlFilters() {
+  const params = new URLSearchParams(window.location.search);
+  const list = (key) => [...new Set(String(params.get(key) ?? "").split(",").map((v) => v.trim()).filter(Boolean))];
+  // Known values only, matched without caring about capitals ("live" → "Live").
+  const known = (key, allowed) => [...new Set(list(key)
+    .map((v) => allowed.find((a) => String(a).toLowerCase() === v.toLowerCase()))
+    .filter((v) => v !== undefined))];
+
+  const yearRaw = String(params.get("year") ?? "").trim().toLowerCase();
+  let years = [CURRENT_YEAR];
+  if (yearRaw === "all") years = [];
+  else if (yearRaw) {
+    const valid = list("year").filter((v) => /^\d{4}$/.test(v));
+    if (valid.length) years = valid;
+  }
+
+  return {
+    category: list("category"),
+    editor: list("editor"),
+    editorStatus: known("editorStatus", EDITOR_STATUS_VALUES),
+    perfStatus: known("perfStatus", PERF_STATUS_VALUES),
+    adRights: known("adRights", AD_RIGHTS_VALUES),
+    month: [...new Set(known("month", MONTH_VALUES.concat(MONTH_VALUES.map((m) => String(Number(m)))))
+      .map((m) => m.padStart(2, "0")))],
+    year: years,
+    name: String(params.get("name") ?? "").trim(),
+  };
+}
+
+// Writes the filters into the link (only those not at their default), without adding a Back step.
+function writeUrlFilters(filters) {
+  const parts = [];
+  const add = (key, values) => {
+    if (values.length) parts.push(`${key}=${values.map((v) => encodeURIComponent(v)).join(",")}`);
+  };
+  add("category", filters.category);
+  add("editor", filters.editor);
+  add("editorStatus", filters.editorStatus);
+  add("perfStatus", filters.perfStatus);
+  add("adRights", filters.adRights);
+  add("month", filters.month);
+  if (filters.year.join() !== CURRENT_YEAR) parts.push(`year=${filters.year.length ? filters.year.join(",") : "all"}`);
+  if (filters.name.trim()) parts.push(`name=${encodeURIComponent(filters.name.trim())}`);
+
+  const url = window.location.pathname + (parts.length ? `?${parts.join("&")}` : "") + window.location.hash;
+  if (url !== window.location.pathname + window.location.search + window.location.hash) {
+    window.history.replaceState(window.history.state, "", url);
+  }
+}
 
 // One row = one ad video (with its campaign's date, category, content type and ad rights).
 function ensureHistories(campaign) {
@@ -149,15 +223,30 @@ function AdRightsExpiry({ date }) {
 export default function EditingGoLive() {
   const [campaigns, setCampaigns] = useState([]);
 
-  const [categoryFilters, setCategoryFilters] = useState([]);
-  const [monthFilters, setMonthFilters] = useState([]);
-  const [yearFilters, setYearFilters] = useState([CURRENT_YEAR]); // default: this year, all months
-  const [nameFilter, setNameFilter] = useState("");
+  // Starting filters come from the link (defaults for anything it leaves out).
+  const [fromUrl] = useState(readUrlFilters);
+  const [categoryFilters, setCategoryFilters] = useState(fromUrl.category);
+  const [monthFilters, setMonthFilters] = useState(fromUrl.month);
+  const [yearFilters, setYearFilters] = useState(fromUrl.year); // default: this year, all months
+  const [nameFilter, setNameFilter] = useState(fromUrl.name);
 
   // NEW: Editor Assigned To filter
-  const [editorFilters, setEditorFilters] = useState([]);
-  const [editorStatusFilters, setEditorStatusFilters] = useState([]);
-  const [perfStatusFilters, setPerfStatusFilters] = useState([]);
+  const [editorFilters, setEditorFilters] = useState(fromUrl.editor);
+  const [editorStatusFilters, setEditorStatusFilters] = useState(fromUrl.editorStatus);
+  const [perfStatusFilters, setPerfStatusFilters] = useState(fromUrl.perfStatus);
+  const [adRightsFilters, setAdRightsFilters] = useState(fromUrl.adRights);
+
+  // Keep the link in step with the filters, so it can be copied and shared at any time.
+  // 300 ms after the last change, so typing a name does not rewrite the URL on every key
+  // (browsers limit how often a page may do that).
+  useEffect(() => {
+    const timer = setTimeout(() => writeUrlFilters({
+      category: categoryFilters, editor: editorFilters, editorStatus: editorStatusFilters,
+      perfStatus: perfStatusFilters, adRights: adRightsFilters, month: monthFilters,
+      year: yearFilters, name: nameFilter,
+    }), 300);
+    return () => clearTimeout(timer);
+  }, [categoryFilters, editorFilters, editorStatusFilters, perfStatusFilters, adRightsFilters, monthFilters, yearFilters, nameFilter]);
 
 
   const [loading, setLoading] = useState(true);
@@ -273,6 +362,9 @@ export default function EditingGoLive() {
         )
           return false;
 
+        if (adRightsFilters.length && !adRightsFilters.includes(adRightsState(campaign)))
+          return false;
+
         return true;
       });
   }, [
@@ -284,6 +376,7 @@ export default function EditingGoLive() {
     editorFilters,
     editorStatusFilters,
     perfStatusFilters,
+    adRightsFilters,
   ]);
 
   const kpis = useMemo(() => {
@@ -323,7 +416,8 @@ export default function EditingGoLive() {
     nameFilter.trim() ||
     editorFilters.length ||
     editorStatusFilters.length ||
-    perfStatusFilters.length
+    perfStatusFilters.length ||
+    adRightsFilters.length
   );
 
   const dialogCampaign = useMemo(
@@ -347,6 +441,7 @@ export default function EditingGoLive() {
     setEditorFilters([]);
     setEditorStatusFilters([]);
     setPerfStatusFilters([]);
+    setAdRightsFilters([]);
   }
 
   // Perf "Pending" opens every period, so a ready video of an earlier year is not missed.
@@ -378,11 +473,22 @@ export default function EditingGoLive() {
     );
   }
 
+  // Ads Name / Ads Code from the perf dialog: saved on their own, the perf status stays the same.
+  async function saveAds(ads) {
+    if (!statusDialog) return;
+    const index = campaigns.findIndex((c, i) => campaignId(c, i) === statusDialog.id);
+    if (index < 0) return;
+    const saved = await updateAdVideoAds(campaigns[index].id, ads);
+    setCampaigns((current) =>
+      current.map((c, i) => (i === index ? ensureHistories({ ...c, ...saved }) : c))
+    );
+  }
+
   const selectClass =
-    "h-[38px] w-full rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10";
+    "h-[34px] w-full rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10";
 
   return (
-    <section className="mx-auto min-h-[calc(100vh-155px)] w-full max-w-[1400px] px-3.5 py-[22px] text-ink-800 sm:px-5 md:px-[3.5%] md:py-7 md:pb-[42px]">
+    <section className="mx-auto min-h-[calc(100vh-155px)] w-full max-w-[1400px] px-3 py-4 text-ink-800 sm:px-4 md:px-[2.5%] md:py-5 md:pb-8">
 
       <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -390,7 +496,7 @@ export default function EditingGoLive() {
             Campaign analytics
           </div>
 
-          <h1 className="mb-[7px] mt-2 text-[19px] font-bold tracking-[-0.35px] text-ink-800 md:text-[22px]">
+          <h1 className="mb-1 mt-1 text-[17px] font-bold tracking-[-0.3px] text-ink-800 md:text-[19px]">
             Editing &amp; Go-Live
           </h1>
 
@@ -406,7 +512,7 @@ export default function EditingGoLive() {
 
       {error && (
         <div
-          className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] leading-relaxed text-rose-700"
+          className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] leading-relaxed text-rose-700"
           role="alert"
         >
           {error}
@@ -462,6 +568,9 @@ export default function EditingGoLive() {
           <SearchableMultiSelect label="Perf Status" selected={perfStatusFilters} onChange={choosePerfStatuses} allLabel="All perf statuses"
             options={PERF_STATUS_OPTIONS} triggerClass={selectClass} />
 
+          <SearchableMultiSelect label="Ad Rights" selected={adRightsFilters} onChange={setAdRightsFilters} allLabel="All ad rights"
+            options={AD_RIGHTS_OPTIONS} triggerClass={selectClass} />
+
           <SearchableMultiSelect label="Month" selected={monthFilters} onChange={setMonthFilters} allLabel="All months"
             options={MONTHS} triggerClass={selectClass} />
 
@@ -497,7 +606,7 @@ export default function EditingGoLive() {
             </span>
           </div>
 
-          <div className="mt-2 text-[28px] font-extrabold leading-none text-slate-800 tabular-nums">
+          <div className="mt-2 text-[24px] font-extrabold leading-none text-slate-800 tabular-nums">
             {loading ? "—" : kpis.completed}
           </div>
 
@@ -514,7 +623,7 @@ export default function EditingGoLive() {
             </span>
           </div>
 
-          <div className="mt-2 text-[28px] font-extrabold leading-none text-slate-800 tabular-nums">
+          <div className="mt-2 text-[24px] font-extrabold leading-none text-slate-800 tabular-nums">
             {loading ? "—" : kpis.pending}
           </div>
 
@@ -532,34 +641,37 @@ export default function EditingGoLive() {
           <div className="px-5 py-6 text-center text-[11px] text-slate-500">
             Loading ad videos…
           </div>
-        ) : filteredCampaigns.length === 0 ? (
-          <div className="px-5 py-6 text-center text-[11px] text-slate-500">
-            No ad videos match the selected filters.
-          </div>
         ) : (
           <div ref={scroll.ref} style={scroll.style} className="overflow-x-auto">
             <table className="w-max min-w-full border-collapse whitespace-nowrap text-center text-[11px] [&_thead_th]:whitespace-normal [&_thead_th]:align-middle [&_thead_th]:break-normal [&_thead_th]:min-w-[96px] [&_thead_th]:leading-[1.35]">
               <thead>
                 <tr className="bg-[#efebfa] text-[9.5px] font-semibold uppercase tracking-[0.04em] text-[#374151] [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-[#efebfa]">
-                  <SortableTh sortKey="campaign_id" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Campaign ID</SortableTh>
-                  <SortableTh sortKey="influencer_name" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Influencer Name</SortableTh>
-                  <SortableTh sortKey="video_no" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Ad Video</SortableTh>
-                  <SortableTh sortKey="note" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Note</SortableTh>
-                  <SortableTh sortKey="editor_assigned_to" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Editor Assigned To</SortableTh>
-                  <SortableTh sortKey="editor_assigned_date" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Editor Assigned Date</SortableTh>
-                  <SortableTh sortKey="category" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Category</SortableTh>
-                  <SortableTh sortKey="content_type" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Content Type</SortableTh>
-                  <SortableTh sortKey="editor_status" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Editor Status</SortableTh>
-                  <SortableTh sortKey="editor_output_url" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Editor Output</SortableTh>
-                  <SortableTh sortKey="perf_team_status" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Perf Team Status</SortableTh>
-                  <SortableTh sortKey="ads_name" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Ads Name</SortableTh>
-                  <SortableTh sortKey="per_live_date" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Per Live Date</SortableTh>
-                  <SortableTh sortKey="ad_rights_days" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Ad Rights Days</SortableTh>
-                  <SortableTh sortKey="ad_rights_expiry" sort={sort} onToggle={toggle} align="center" className="px-4 py-2.5">Ad Rights Expiry Date</SortableTh>
+                  <SortableTh sortKey="campaign_id" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Campaign ID</SortableTh>
+                  <SortableTh sortKey="influencer_name" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Influencer Name</SortableTh>
+                  <SortableTh sortKey="video_no" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Ad Video</SortableTh>
+                  <SortableTh sortKey="note" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Note</SortableTh>
+                  <SortableTh sortKey="editor_assigned_to" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Editor Assigned To</SortableTh>
+                  <SortableTh sortKey="editor_assigned_date" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Editor Assigned Date</SortableTh>
+                  <SortableTh sortKey="category" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Category</SortableTh>
+                  <SortableTh sortKey="content_type" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Content Type</SortableTh>
+                  <SortableTh sortKey="editor_status" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Editor Status</SortableTh>
+                  <SortableTh sortKey="editor_output_url" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Editor Output</SortableTh>
+                  <SortableTh sortKey="perf_team_status" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Perf Team Status</SortableTh>
+                  <SortableTh sortKey="ads_name" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Ads Name</SortableTh>
+                  <SortableTh sortKey="per_live_date" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Per Live Date</SortableTh>
+                  <SortableTh sortKey="ad_rights_days" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Ad Rights Days</SortableTh>
+                  <SortableTh sortKey="ad_rights_expiry" sort={sort} onToggle={toggle} align="center" className="px-4 py-2">Ad Rights Expiry Date</SortableTh>
                 </tr>
               </thead>
 
               <tbody className="text-center">
+                {filteredCampaigns.length === 0 && (
+                  <tr className="border-t border-slate-100">
+                    <td colSpan={15} className="px-5 py-6 text-center text-[11px] text-slate-500">
+                      No ad videos match the selected filters.
+                    </td>
+                  </tr>
+                )}
                 {pager.pageRows.map(({ campaign, id }) => {
                   // "Waiting for editing" / "Not applicable" until editor status is Closed; "" once perf is open
                   const perfLocked = lockedLabel(campaign, "perf");
@@ -675,6 +787,7 @@ export default function EditingGoLive() {
           user={currentUser}
           onClose={() => setStatusDialog(null)}
           onAdd={addStatusActivity}
+          onSaveAds={saveAds}
         />
       )}
 

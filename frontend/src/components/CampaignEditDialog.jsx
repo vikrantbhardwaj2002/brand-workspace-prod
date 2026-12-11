@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import useServiceCatalog from "../hooks/useServiceCatalog";
 import { toastError, toastSuccess } from "../utils/toast";
+import PostsEditor, { earliestLiveDate, postsPayload, postsProblem } from "./PostsEditor";
 
 // All styles are scoped to this dialog so dashboard-wide button/table styles cannot override it.
 // AdVideosDialog uses the same ones.
@@ -73,7 +74,7 @@ const STATIC_OPTIONS = {
 const GROUPS = [
   {
     title: "Influencer Details",
-    fields: ["date", "platform", "poc", "influencer_name", "region", "profile_url", "follower_count", "city", "mobile", "gender", "language", "niche", "influencer_tier", "agency_source"],
+    fields: ["date", "poc", "influencer_name", "region", "city", "mobile", "gender", "language", "niche", "influencer_tier", "agency_source"],
   },
   { title: "Content & Service", fields: ["content_type", "category", "services", "cohort"] },
   {
@@ -82,10 +83,37 @@ const GROUPS = [
   },
   {
     title: "Campaign Details",
-    fields: ["live_date", "video_link", "ad_code", "ad_rights_days", "coupon_code", "coupon_end_date", "comment_added"],
+    fields: ["ad_rights_days", "coupon_code", "coupon_end_date"],
   },
-  { title: "Performance", fields: ["views", "likes", "comments", "shares", "reposts", "saves", "total_engagement"] },
 ];
+// Platform, profile, followers, live date, video link, numbers and "comment added" are per post (Posts section).
+// The Posts section comes right after Influencer Details (what the influencer delivers, before cost).
+const POSTS_AFTER_GROUP = 0;
+const sectionNumber = (groupIndex) => String(groupIndex <= POSTS_AFTER_GROUP ? groupIndex + 1 : groupIndex + 2).padStart(2, "0");
+
+// Section "Posts & Performance": every post of the campaign (components/PostsEditor.jsx).
+function PostsSection({ posts, onChange }) {
+  return (
+    <section id="edit-posts" className="bw-edit-section">
+      <div className="bw-edit-section-head">
+        <span className="bw-edit-section-number">{String(POSTS_AFTER_GROUP + 2).padStart(2, "0")}</span>
+        <h3 className="bw-edit-section-title">Posts &amp; Performance</h3>
+        <span className="bw-edit-section-count">{posts.length} {posts.length === 1 ? "post" : "posts"}</span>
+      </div>
+      <div style={{ padding: 15 }}>
+        <p className="bw-edit-note" style={{ marginBottom: 10 }}>
+          One cost, several posts. The campaign's Live Date is the earliest post Live Date; its views and engagement are the totals of all posts.
+        </p>
+        <PostsEditor posts={posts} onChange={onChange} withResults idPrefix="edit-post" />
+      </div>
+    </section>
+  );
+}
+
+// A campaign's posts as form values (blank instead of null).
+const postsForForm = (posts) => (Array.isArray(posts) ? posts : []).map((post) => Object.fromEntries(
+  Object.entries(post).map(([key, value]) => [key, value === null || value === undefined ? "" : value]),
+));
 
 const LABELS = {
   date: "Date", platform: "Platform", poc: "POC", influencer_name: "Influencer Name",
@@ -94,7 +122,7 @@ const LABELS = {
   influencer_tier: "Influencer Tier", agency_source: "Agency Source", content_type: "Content Type",
   category: "Category", services: "Services", cohort: "Cohort", live_date: "Live Date",
   video_link: "Video Link",
-  ad_code: "AD Code", ad_rights_days: "Ads Rights (Days)", coupon_code: "Coupon Code", coupon_end_date: "Coupon End Date",
+  ad_rights_days: "Ads Rights (Days)", coupon_code: "Coupon Code", coupon_end_date: "Coupon End Date",
   comment_added: "Comment Added?", influencer_fee: "Influencer Fee", agency_fee: "Agency Fee",
   other_cost: "Other Cost", male_audience_pct: "Male Audience %", female_audience_pct: "Female Audience %",
   views: "Views", likes: "Likes", comments: "Comments", shares: "Shares", reposts: "Reposts",
@@ -207,8 +235,7 @@ function CampaignField({ name, value, values, onChange, catalog }) {
   const label = LABELS[name] || name.replaceAll("_", " ").replace(/\b\w/g, (character) => character.toUpperCase());
   const options = getOptions(name, values, catalog);
   const isNumeric = NUMBER_FIELDS.has(name);
-  // Live Date becomes required as soon as a Coupon Code is entered (the server checks the same).
-  const isRequired = name === "influencer_name" || (name === "live_date" && hasCouponCode(values));
+  const isRequired = name === "influencer_name";
   const disabled = name === "poc";
   const inputType = name === "live_date" || name === "coupon_end_date" ? "date" : name === "profile_url" || name === "video_link" ? "url" : name === "mobile" ? "tel" : isNumeric ? "number" : "text";
 
@@ -253,12 +280,14 @@ function CampaignField({ name, value, values, onChange, catalog }) {
 
 export default function CampaignEditDialog({ open = false, campaign = {}, onSave, onClose }) {
   const [values, setValues] = useState(() => ({ ...campaign }));
+  const [posts, setPosts] = useState(() => postsForForm(campaign.posts));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const serviceCatalog = useServiceCatalog();
 
   useEffect(() => {
     setValues({ ...(campaign || {}) });
+    setPosts(postsForForm(campaign?.posts));
     setError("");
   }, [campaign, open]);
 
@@ -303,16 +332,23 @@ export default function CampaignEditDialog({ open = false, campaign = {}, onSave
         return;
       }
     }
-    if (hasCouponCode(values) && !String(values.live_date ?? "").trim()) {
-      setError("Live Date is required when a Coupon Code is entered.");
-      document.getElementById("edit-live_date")?.focus();
+    const postError = postsProblem(posts);
+    if (postError) {
+      setError(postError);
+      document.getElementById("edit-posts")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    // The campaign's Live Date is its earliest post live date.
+    const liveDate = earliestLiveDate(posts);
+    if (hasCouponCode(values) && !liveDate) {
+      setError("A post Live Date is required when a Coupon Code is entered.");
+      document.getElementById("edit-posts")?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
     // Same rules as the server; reusing a code (another campaign's dates) is checked by the server.
     const couponEnd = String(values.coupon_end_date ?? "").trim();
-    const liveDate = String(values.live_date ?? "").trim();
     if (couponEnd && liveDate && couponEnd < liveDate) {
-      setError("Coupon End Date cannot be before Live Date.");
+      setError("Coupon End Date cannot be before the first post's Live Date.");
       document.getElementById("edit-coupon_end_date")?.focus();
       return;
     }
@@ -320,7 +356,7 @@ export default function CampaignEditDialog({ open = false, campaign = {}, onSave
     setSaving(true); // locks every field until the API answers
     setError("");
     try {
-      await onSave?.({ ...values, influencer_name: influencerName }); // success → Home closes the dialog
+      await onSave?.({ ...values, influencer_name: influencerName, posts: postsPayload(posts) }); // success → Home closes the dialog
       toastSuccess("Campaign details updated successfully.");
     } catch (saveError) {
       toastError(saveError, "Unable to save campaign. Please try again."); // failure → dialog stays open with the edits
@@ -344,7 +380,7 @@ export default function CampaignEditDialog({ open = false, campaign = {}, onSave
         <header className="bw-edit-header">
           <div>
             <h2 id="campaign-edit-title" className="bw-edit-heading">Edit Campaign Details</h2>
-            <p className="bw-edit-subtitle">Update influencer, campaign, cost and performance information.</p>
+            <p className="bw-edit-subtitle">Update influencer, campaign, cost and each post's details and performance.</p>
           </div>
           <button type="button" onClick={onClose} disabled={saving} className="bw-edit-close" aria-label="Close dialog">×</button>
         </header>
@@ -354,18 +390,23 @@ export default function CampaignEditDialog({ open = false, campaign = {}, onSave
             {error && <div role="alert" className="bw-edit-error">{error}</div>}
             <fieldset className="form-lock" disabled={saving}>
             {GROUPS.map((group, index) => (
-              <section key={group.title} className="bw-edit-section">
-                <div className="bw-edit-section-head">
-                  <span className="bw-edit-section-number">{String(index + 1).padStart(2, "0")}</span>
-                  <h3 className="bw-edit-section-title">{group.title}</h3>
-                  <span className="bw-edit-section-count">{group.fields.length} fields</span>
-                </div>
-                <div className="bw-edit-grid">
-                  {group.fields.map((name) => (
-                    <CampaignField key={name} name={name} value={values[name]} values={values} onChange={updateField} catalog={serviceCatalog} />
-                  ))}
-                </div>
-              </section>
+              <React.Fragment key={group.title}>
+                <section className="bw-edit-section">
+                  <div className="bw-edit-section-head">
+                    <span className="bw-edit-section-number">{sectionNumber(index)}</span>
+                    <h3 className="bw-edit-section-title">{group.title}</h3>
+                    <span className="bw-edit-section-count">{group.fields.length} fields</span>
+                  </div>
+                  <div className="bw-edit-grid">
+                    {group.fields.map((name) => (
+                      <CampaignField key={name} name={name} value={values[name]} values={values} onChange={updateField} catalog={serviceCatalog} />
+                    ))}
+                  </div>
+                </section>
+                {index === POSTS_AFTER_GROUP && (
+                  <PostsSection posts={posts} onChange={(next) => { setPosts(next); setError(""); }} />
+                )}
+              </React.Fragment>
             ))}
             </fieldset>
           </div>

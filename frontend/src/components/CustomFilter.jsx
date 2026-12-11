@@ -58,13 +58,13 @@ const styles = String.raw`
 .custom-filter .filter-grid{display:grid;grid-template-columns:1fr 1fr 1fr 1.45fr 1.45fr;gap:11px}
 .custom-filter .field{min-width:0}
 .custom-filter label{display:block;font-size:10px;font-weight:650;color:#647087;margin-bottom:6px}
-.custom-filter input{width:100%;min-height:38px;border:1px solid #dfe4ed;border-radius:8px;background:#fff;padding:8px 10px;color:var(--text,#2b2640);font:inherit;font-size:11px;outline:none;min-width:0}
+.custom-filter input{width:100%;min-height:34px;border:1px solid #dfe4ed;border-radius:8px;background:#fff;padding:6px 10px;color:var(--text,#2b2640);font:inherit;font-size:11px;outline:none;min-width:0}
 .custom-filter input:focus{border-color:#8da2f2;box-shadow:0 0 0 3px rgba(73,105,216,.09)}
 .custom-filter input::placeholder{color:#a0a8b7}
 .custom-filter .result-count{font-size:11px;color:#6b7280;font-weight:600}
 .custom-filter .multi-select{position:relative}
 .custom-filter .multi-select details{position:relative}
-.custom-filter .multi-select summary{height:38px;display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid #dfe4ed;border-radius:8px;padding:8px 10px;background:#fff;font-size:11px;color:var(--text,#2b2640);cursor:pointer;list-style:none;white-space:nowrap;overflow:hidden}
+.custom-filter .multi-select summary{height:34px;display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid #dfe4ed;border-radius:8px;padding:6px 10px;background:#fff;font-size:11px;color:var(--text,#2b2640);cursor:pointer;list-style:none;white-space:nowrap;overflow:hidden}
 .custom-filter .multi-select summary::-webkit-details-marker{display:none}
 .custom-filter .multi-select summary:after{content:'▾';color:#748098}
 .custom-filter .multi-select details[open] summary{border-color:#94a3b8;background:#f8fafc}
@@ -150,7 +150,7 @@ export default function CustomFilter({ campaigns = [], onChange }) {
       if (months.length && !months.includes(monthOf(c))) return false;
       if (years.length && !years.includes(yearOf(c))) return false;
       if (inf && !String(c.influencer_name ?? "").toLowerCase().includes(inf)) return false;
-      if (prof && ![c.social_handle, c.profile_url].some((v) => String(v ?? "").toLowerCase().includes(prof))) return false;
+      if (prof && ![c.profile_url, ...(c.posts ?? []).map((p) => p.profile_url)].some((u) => String(u ?? "").toLowerCase().includes(prof))) return false;
       return true;
     });
   }, [campaigns, selected, months, years, influencer, profile]);

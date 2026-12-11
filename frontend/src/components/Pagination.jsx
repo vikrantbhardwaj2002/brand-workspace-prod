@@ -83,7 +83,7 @@ const buttonClass = "h-[30px] rounded-lg border border-slate-200 bg-white px-3 t
 export default function Pagination({ pager, label = "records", className = "" }) {
   if (!pager || pager.total <= pager.pageSize) return null;
   return (
-    <nav className={`flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-2.5 text-[10px] text-slate-500 sm:px-5 ${className}`} aria-label="Pages">
+    <nav className={`flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-2 text-[10px] text-slate-500 sm:px-5 ${className}`} aria-label="Pages">
       <span className="tabular-nums">Showing {pager.from}–{pager.to} of {pager.total} {label}</span>
       <div className="flex items-center gap-2">
         <button type="button" className={buttonClass} onClick={pager.prev} disabled={pager.page <= 1} aria-label="Previous page">‹ Prev</button>

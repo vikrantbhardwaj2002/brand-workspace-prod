@@ -55,6 +55,23 @@ async function request(method, path, body) {
 }
 
 const get = (path) => request("GET", path);
+
+// Lists that several components load at once (e.g. three "Send to" dropdowns in one Ad Videos
+// dialog): one request is shared by every caller for `ttlMs`, then the next call loads it fresh.
+// A failed request is not kept, so the next call tries again. `.clear()` forgets it now.
+function sharedLoad(load, ttlMs = 60_000) {
+  let promise = null;
+  let loadedAt = 0;
+  const shared = () => {
+    if (!promise || Date.now() - loadedAt > ttlMs) {
+      loadedAt = Date.now();
+      promise = load().catch((error) => { promise = null; throw error; });
+    }
+    return promise;
+  };
+  shared.clear = () => { promise = null; };
+  return shared;
+}
 const post = (path, body) => request("POST", path, body ?? {});
 const patch = (path, body) => request("PATCH", path, body ?? {});
 const id = (value) => encodeURIComponent(value);
@@ -88,8 +105,9 @@ export const addCampaignActivity = (campaignId, workflow, activity) =>
   post(`/campaigns/${id(campaignId)}/activities`, { workflow, ...activity });
 // "Send to" dropdowns: [{ user_id, name, roles }] of every active user with a role.
 // The dialogs keep only the people workflows.js allows (sendToOptions).
-export const getUsersWithRoles = () => get("/users/roles");
-export const getServiceCatalog = () => get("/services");
+export const getUsersWithRoles = sharedLoad(() => get("/users/roles"));
+// Category → service catalog for the forms; cleared when a category or service is added below.
+export const getServiceCatalog = sharedLoad(() => get("/services"));
 export { getViews, saveViews } from "./savedViews.js"; // frontend-only config, no backend
 
 /* ── EDITING & GO-LIVE ───────────────────────────────────────────────────────── */
@@ -102,6 +120,8 @@ export const getAdVideos = (campaignId) => get(`/campaigns/${id(campaignId)}/ad-
 // video = { note, editor_id } (editor_id null = unassigned)
 export const createAdVideo = (campaignId, video) => post(`/campaigns/${id(campaignId)}/ad-videos`, video);
 export const updateAdVideo = (adVideoId, video) => patch(`/ad-videos/${id(adVideoId)}`, video);
+// Ads Name / Ads Code only (perf team): never changes the perf status.
+export const updateAdVideoAds = (adVideoId, ads) => patch(`/ad-videos/${id(adVideoId)}/ads`, ads);
 // workflow = "editor" | "perf"; activity = { status, comment, sent_to?, editor_output_url?, per_live_date? }
 export const addAdVideoActivity = (adVideoId, workflow, activity) =>
   post(`/ad-videos/${id(adVideoId)}/activities`, { workflow, ...activity });
@@ -140,6 +160,7 @@ export const updateAgency = (agencyId, updates) => patch(`/agencies/${id(agencyI
 /* ── CATEGORIES & SERVICES ───────────────────────────────────────────────────── */
 
 export const getCategories = () => get("/categories");
-export const createCategory = (category) => post("/categories", category);
+const withFreshCatalog = (result) => { getServiceCatalog.clear(); return result; };
+export const createCategory = (category) => post("/categories", category).then(withFreshCatalog);
 export const getAllServices = () => get("/services/all");
-export const createService = (service) => post("/services", service);
+export const createService = (service) => post("/services", service).then(withFreshCatalog);

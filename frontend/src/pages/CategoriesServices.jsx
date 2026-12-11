@@ -4,9 +4,9 @@ import { toastError, toastSuccess } from "../utils/toast";
 import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
 import { SortableTh, useTableSort } from "../components/SortableHeader";
 
-const INPUT_CLASS = "h-[40px] rounded-lg border border-slate-200 px-3 text-xs text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10";
-const PRIMARY_BUTTON = "inline-flex h-[39px] items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 text-[11px] font-bold text-white shadow-sm transition hover:bg-brand-700 focus:outline-none focus:ring-4 focus:ring-brand-500/15";
-const SECONDARY_BUTTON = "inline-flex h-[39px] items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-[11px] font-bold text-brand-700 transition hover:border-brand-200 hover:bg-brand-50";
+const INPUT_CLASS = "h-[35px] rounded-lg border border-slate-200 px-3 text-xs text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10";
+const PRIMARY_BUTTON = "inline-flex h-[34px] items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 text-[11px] font-bold text-white shadow-sm transition hover:bg-brand-700 focus:outline-none focus:ring-4 focus:ring-brand-500/15";
+const SECONDARY_BUTTON = "inline-flex h-[34px] items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-[11px] font-bold text-brand-700 transition hover:border-brand-200 hover:bg-brand-50";
 
 function formatDate(value) {
   if (!value) return "—";
@@ -121,11 +121,11 @@ export default function CategoriesServices() {
   }
 
   return (
-    <section className="mx-auto min-h-[calc(100vh-155px)] w-full max-w-[1500px] px-3.5 py-6 text-ink-800 sm:px-5 md:px-[3.5%] md:py-8">
+    <section className="mx-auto min-h-[calc(100vh-155px)] w-full max-w-[1500px] px-3 py-4 text-ink-800 sm:px-4 md:px-[2.5%] md:py-6">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-slate-500">Workspace directory</div>
-          <h1 className="mb-1.5 mt-2 text-[20px] font-bold tracking-[-0.35px] text-ink-800 md:text-[23px]">Categories &amp; Services</h1>
+          <h1 className="mb-1 mt-1 text-[18px] font-bold tracking-[-0.3px] text-ink-800 md:text-[20px]">Categories &amp; Services</h1>
           <p className="m-0 max-w-[720px] text-xs leading-relaxed text-slate-500">Create the categories and services used in the campaign Category and Services dropdowns.</p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -138,7 +138,7 @@ export default function CategoriesServices() {
         </div>
       </div>
 
-      {error && <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] text-rose-700" role="alert">{error}</div>}
+      {error && <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700" role="alert">{error}</div>}
 
       {loading ? (
         <div className="rounded-[14px] border border-slate-200 bg-white px-5 py-9 text-center text-[11px] text-slate-500">Loading categories…</div>
@@ -159,7 +159,7 @@ export default function CategoriesServices() {
                     type="button"
                     onClick={() => setSelectedCategoryId(category.id)}
                     aria-current={active ? "true" : undefined}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-[11px] transition ${active ? "bg-brand-50 font-bold text-brand-700" : "text-slate-600 hover:bg-slate-50"}`}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[11px] transition ${active ? "bg-brand-50 font-bold text-brand-700" : "text-slate-600 hover:bg-slate-50"}`}
                   >
                     <span className="truncate">{category.name}</span>
                     <span className={`shrink-0 rounded-full px-2 py-0.5 text-[9px] font-bold ${active ? "bg-white text-brand-700" : "bg-slate-100 text-slate-500"}`}>{category.service_count}</span>
@@ -185,51 +185,52 @@ export default function CategoriesServices() {
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search service…"
                 aria-label="Search services"
-                className="h-[38px] w-full rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 sm:w-[260px]"
+                className="h-[34px] w-full rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 sm:w-[260px]"
               />
             </div>
 
-            {visibleServices.length === 0 ? (
-              <div className="px-5 py-10 text-center">
-                <div className="text-[12px] font-semibold text-slate-600">No services found</div>
-                <p className="mt-1 text-[10px] text-slate-400">{selectedCategory ? "Add the first service to this category." : "Add a service or change your search."}</p>
-              </div>
-            ) : (
-              <div ref={scroll.ref} style={scroll.style} className="overflow-x-auto">
-                <table className="w-full min-w-[900px] border-collapse whitespace-nowrap text-left text-[11px]">
-                  <thead>
-                    <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-[0.045em] text-slate-500 [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50">
-                      <SortableTh sortKey="service_name" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Service</SortableTh>
-                      <SortableTh sortKey="category" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Category</SortableTh>
-                      <SortableTh sortKey="is_active" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Status</SortableTh>
-                      <SortableTh sortKey="remarks" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Remarks</SortableTh>
-                      <SortableTh sortKey="created_at" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Created At</SortableTh>
-                      <SortableTh sortKey="created_by" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Created By</SortableTh>
-                      <SortableTh sortKey="modified_at" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Modified At</SortableTh>
-                      <SortableTh sortKey="modified_by" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Modified By</SortableTh>
+            <div ref={scroll.ref} style={scroll.style} className="overflow-x-auto">
+              <table className="w-full min-w-[900px] border-collapse whitespace-nowrap text-left text-[11px]">
+                <thead>
+                  <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-[0.045em] text-slate-500 [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50">
+                    <SortableTh sortKey="service_name" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Service</SortableTh>
+                    <SortableTh sortKey="category" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Category</SortableTh>
+                    <SortableTh sortKey="is_active" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Status</SortableTh>
+                    <SortableTh sortKey="remarks" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Remarks</SortableTh>
+                    <SortableTh sortKey="created_at" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Created At</SortableTh>
+                    <SortableTh sortKey="created_by" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Created By</SortableTh>
+                    <SortableTh sortKey="modified_at" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Modified At</SortableTh>
+                    <SortableTh sortKey="modified_by" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Modified By</SortableTh>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleServices.length === 0 && (
+                    <tr className="border-t border-slate-100">
+                      <td colSpan={8} className="px-5 py-10 text-center">
+                        <div className="text-[12px] font-semibold text-slate-600">No services found</div>
+                        <p className="mt-1 text-[10px] text-slate-400">{selectedCategory ? "Add the first service to this category." : "Add a service or change your search."}</p>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {pager.pageRows.map((service) => (
-                      <tr key={service.id} className="border-t border-slate-100 text-slate-600 transition hover:bg-slate-50/80">
-                        <td className="px-4 py-3.5 font-bold text-slate-700">{service.service_name}</td>
-                        <td className="px-4 py-3.5">{service.category}</td>
-                        <td className="px-4 py-3.5">
-                          <span className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[9px] font-bold ${service.is_active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
-                            {service.is_active ? "Active" : "Inactive"}
-                          </span>
-                        </td>
-                        <td className="max-w-[220px] truncate px-4 py-3.5" title={service.remarks}>{service.remarks || "—"}</td>
-                        <td className="px-4 py-3.5"><AuditCell value={formatDate(service.created_at)} /></td>
-                        <td className="px-4 py-3.5"><AuditCell value={service.created_by} /></td>
-                        <td className="px-4 py-3.5"><AuditCell value={formatDate(service.modified_at)} /></td>
-                        <td className="px-4 py-3.5"><AuditCell value={service.modified_by} /></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                  )}
+                  {pager.pageRows.map((service) => (
+                    <tr key={service.id} className="border-t border-slate-100 text-slate-600 transition hover:bg-slate-50/80">
+                      <td className="px-4 py-3.5 font-bold text-slate-700">{service.service_name}</td>
+                      <td className="px-4 py-3.5">{service.category}</td>
+                      <td className="px-4 py-3.5">
+                        <span className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[9px] font-bold ${service.is_active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
+                          {service.is_active ? "Active" : "Inactive"}
+                        </span>
+                      </td>
+                      <td className="max-w-[220px] truncate px-4 py-3.5" title={service.remarks}>{service.remarks || "—"}</td>
+                      <td className="px-4 py-3.5"><AuditCell value={formatDate(service.created_at)} /></td>
+                      <td className="px-4 py-3.5"><AuditCell value={service.created_by} /></td>
+                      <td className="px-4 py-3.5"><AuditCell value={formatDate(service.modified_at)} /></td>
+                      <td className="px-4 py-3.5"><AuditCell value={service.modified_by} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <Pagination pager={pager} label="services" />
           </section>
         </div>
@@ -276,16 +277,16 @@ export default function CategoriesServices() {
                 )}
                 <label className="flex flex-col gap-1.5">
                   <span className="text-[11px] font-semibold text-slate-600">Remarks</span>
-                  <textarea value={form.remarks} onChange={(event) => updateField("remarks", event.target.value)} rows={3} maxLength={500} placeholder="Optional notes" className="rounded-lg border border-slate-200 px-3 py-2.5 text-xs text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10" />
+                  <textarea value={form.remarks} onChange={(event) => updateField("remarks", event.target.value)} rows={3} maxLength={500} placeholder="Optional notes" className="rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10" />
                 </label>
-                <div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2.5 text-[10px] leading-relaxed text-slate-500">
+                <div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-[10px] leading-relaxed text-slate-500">
                   Created At, Modified At, Created By and Modified By are filled automatically from your login.
                 </div>
-                {formError && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] text-rose-700" role="alert">{formError}</div>}
+                {formError && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700" role="alert">{formError}</div>}
               </div>
               <footer className="sticky bottom-0 flex items-center justify-end gap-2 border-t border-slate-100 bg-white px-5 py-3.5">
-                <button type="button" onClick={closeDialog} disabled={saving} className="h-[37px] rounded-lg border border-slate-200 px-4 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
-                <button type="submit" disabled={saving} className="h-[37px] min-w-[112px] rounded-lg bg-brand-600 px-4 text-[11px] font-bold text-white transition hover:bg-brand-700 disabled:cursor-wait disabled:opacity-60">
+                <button type="button" onClick={closeDialog} disabled={saving} className="h-[33px] rounded-lg border border-slate-200 px-4 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
+                <button type="submit" disabled={saving} className="h-[33px] min-w-[112px] rounded-lg bg-brand-600 px-4 text-[11px] font-bold text-white transition hover:bg-brand-700 disabled:cursor-wait disabled:opacity-60">
                   {saving ? "Saving…" : dialog === "category" ? "Add Category" : "Add Service"}
                 </button>
               </footer>

@@ -11,7 +11,8 @@ export default function ProtectedRoute({ children, currentPath, onNavigate }) {
     if (!isAuthenticated) {
       try {
         if (currentPath && currentPath !== "/login") {
-          window.sessionStorage.setItem("brand-workspace-redirect", currentPath);
+          // Keep the link's filters (?…) too, so a shared filtered link still works after signing in.
+          window.sessionStorage.setItem("brand-workspace-redirect", currentPath + window.location.search);
         }
       } catch {
         // sessionStorage is optional.

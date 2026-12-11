@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   getCouponReport, getAdsReport, getOrdersReport,
   getCouponTrend, getTopCampaigns, getIssueMonthReport, getRedeemMonthReport,
 } from "../utils/api";
 import { downloadCsv } from "../utils/csv";
+import { costPerRedeemedOrder } from "../../../shared/campaignMetrics.js";
 import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
 import { SearchableMultiSelect } from "../components/SearchableFilter";
 import { SortableTh, useTableSort } from "../components/SortableHeader";
@@ -40,7 +41,8 @@ const COUPON_COLUMNS = [
   { key: "live_date", label: "Live Date", type: "dateLink", href: "video_link" },
   { key: "total_cost", label: "Total Cost", type: "money" },
   { key: "coupons_applied", label: "Coupon Applied", type: "count" },
-  { key: "coupons_redeemed", label: "Coupon Redeemed", type: "count" },
+  { key: "coupons_redeemed", label: "Coupon Redeemed", type: "count", tip: "Completed coupon orders." },
+  { key: "cost_per_redeemed_order", label: "Cost / Redeemed Order", type: "money2", tip: "Total Cost ÷ Coupon Redeemed. Blank until an order is completed. Lower is better." },
   { key: "cancelled_orders", label: "Cancelled Orders", type: "count" },
   // Coupon Applied split by order date, counted in days after the Live Date (Live Date = day 0).
   { key: "orders_0_7", label: "0–7 Days", type: "count" },
@@ -58,21 +60,24 @@ const AD_COLUMNS = [
   { key: "inf_live_date", label: "Inf Live Date", type: "dateLink", href: "video_link" },
   { key: "perf_live_date", label: "Perf Live Date", type: "dateLink", href: "editor_output_url" },
   { key: "spends", label: "Spends", type: "money" },
-  { key: "ctr", label: "CTR", type: "pct" },
-  { key: "cpv", label: "CPV", type: "money2" },
-  { key: "cpi", label: "CPI", type: "money2" },
-  { key: "cpr", label: "CPR", type: "money2" },
-  { key: "cpla", label: "CPLA", type: "money2" },
-  { key: "hook_pct", label: "Hook %", type: "pct" },
-  { key: "hold_pct", label: "Hold %", type: "pct" },
-  { key: "vtr25", label: "VTR 25%", type: "pct" },
-  { key: "vtr50", label: "VTR 50%", type: "pct" },
-  { key: "vtr100", label: "VTR 100%", type: "pct" },
+  // `tip` = the plain-language meaning, shown when hovering the column name.
+  // CPI / CPR / CPLA and Hook / Hold meanings are assumed (app-install funnel, usual Meta video
+  // definitions): confirm them with the performance team.
+  { key: "ctr", label: "CTR", type: "pct", tip: "Click-through rate: clicks ÷ impressions." },
+  { key: "cpv", label: "CPV", type: "money2", tip: "Cost per view: spend ÷ video views." },
+  { key: "cpi", label: "CPI", type: "money2", tip: "Cost per install: spend ÷ app installs." },
+  { key: "cpr", label: "CPR", type: "money2", tip: "Cost per registration: spend ÷ sign-ups." },
+  { key: "cpla", label: "CPLA", type: "money2", tip: "Cost per lead acquired: spend ÷ leads." },
+  { key: "hook_pct", label: "Hook %", type: "pct", tip: "Share of viewers who watched the first 3 seconds." },
+  { key: "hold_pct", label: "Hold %", type: "pct", tip: "Share of viewers who kept watching past the hook." },
+  { key: "vtr25", label: "VTR 25%", type: "pct", tip: "View-through rate: share of viewers who watched 25% of the video." },
+  { key: "vtr50", label: "VTR 50%", type: "pct", tip: "View-through rate: share of viewers who watched half the video." },
+  { key: "vtr100", label: "VTR 100%", type: "pct", tip: "View-through rate: share of viewers who watched the whole video." },
 ];
 
 const ORDER_COLUMNS = [
   { key: "customer_name", label: "Customer Name", type: "text" },
-  { key: "mobile", label: "Mobile", type: "text" },
+  { key: "mobile", label: "Mobile", type: "text", tip: "Masked (98xxxxx210) for everyone except admins." },
   { key: "order_id", label: "Order ID", type: "text" },
   { key: "order_date", label: "Order Date", type: "date" },
   { key: "booking_date", label: "Booking Date", type: "date" },
@@ -105,10 +110,20 @@ const TOP_COLUMNS = [
   { key: "campaign_id", label: "Campaign ID", type: "text" },
   { key: "influencer_name", label: "Influencer Name", type: "link", href: "profile_url" },
   { key: "live_date", label: "Live Date", type: "dateLink", href: "video_link" },
+  { key: "total_cost", label: "Total Cost", type: "money" },
   { key: "coupons_applied", label: "Coupon Applied", type: "count" },
   { key: "coupons_redeemed", label: "Coupon Redeemed", type: "count" },
+  { key: "cost_per_redeemed_order", label: "Cost / Redeemed Order", type: "money2", tip: "Total Cost ÷ Coupon Redeemed. Lower is better." },
   { key: "cancelled_orders", label: "Order Cancelled", type: "count" },
 ];
+// Top Campaigns "Rank by" (server: services/performance.js, RANKINGS).
+const RANK_OPTIONS = [["cost_per_order", "Cost per Redeemed Order"], ["redeemed", "Coupon Redeemed"], ["applied", "Coupon Applied"]];
+const RANK_LABEL = Object.fromEntries(RANK_OPTIONS);
+const RANK_NOTES = {
+  cost_per_order: "Cheapest redeemed order first. Only campaigns with a cost and at least one redeemed order.",
+  redeemed: "Most redeemed coupons first.",
+  applied: "Most applied coupons first.",
+};
 
 // Issue Month (Later) and Redeem Month (Old) tables share their columns.
 const lagColumns = (firstLabel, suffix) => [
@@ -228,7 +243,7 @@ const displayDate = (value) => {
 };
 const asNumber = (value) => (value === null || value === undefined || value === "" ? NaN : Number(value));
 const money = (value) => (Number.isFinite(asNumber(value)) ? `₹${asNumber(value).toLocaleString("en-IN")}` : "—");
-const money2 = (value) => (Number.isFinite(asNumber(value)) ? `₹${asNumber(value).toFixed(2)}` : "—");
+const money2 = (value) => (Number.isFinite(asNumber(value)) ? `₹${asNumber(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—");
 const pct = (value) => (Number.isFinite(asNumber(value)) ? `${asNumber(value).toFixed(2)}%` : "—");
 const count = (value) => (Number.isFinite(asNumber(value)) ? asNumber(value).toLocaleString("en-IN") : "0");
 
@@ -291,7 +306,7 @@ function useReport(fetcher, params, errorText, pick = listOf) {
   return { rows, loading, error };
 }
 
-const selectClass = "h-[38px] w-full rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10";
+const selectClass = "h-[34px] w-full rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10";
 const cardClass = "overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-[0_4px_18px_rgba(37,33,58,0.035)]";
 const smallButton = "h-[30px] rounded-lg border border-slate-200 bg-white px-3 text-[10px] font-bold text-slate-600 hover:bg-slate-50";
 const exportButton = "h-[30px] rounded-lg border border-brand-600 bg-brand-600 px-3 text-[10px] font-bold text-white transition hover:brightness-95 disabled:opacity-50";
@@ -363,10 +378,9 @@ function CityCategoryMatrix({ matrix }) {
   // Click a column name to sort the cities (unsorted = All Orders, highest first). Total stays last.
   const { sort, toggle, sortedRows: rows } = useTableSort(cityRows, (entry, key) =>
     key.startsWith("cat:") ? entry.cells[key.slice(4)] ?? 0 : entry[key]);
-  if (rows.length === 0) return <div className="px-5 py-6 text-center text-[11px] text-slate-500">No orders match the filters.</div>;
   const cell = (value) => <span className={value ? "" : "text-slate-300"}>{(value ?? 0).toLocaleString("en-IN")}</span>;
   const th = "px-3.5 py-3 text-center";
-  const td = "px-3.5 py-2.5 text-center tabular-nums";
+  const td = "px-3.5 py-2 text-center tabular-nums";
   const firstCol = "sticky left-0 px-3.5 text-left";
   return (
     <div className="max-h-[420px] overflow-auto">
@@ -382,23 +396,30 @@ function CityCategoryMatrix({ matrix }) {
           </tr>
         </thead>
         <tbody>
+          {rows.length === 0 && (
+            <tr className="border-t border-slate-100">
+              <td colSpan={categories.length + 3} className="px-5 py-6 text-center text-[11px] text-slate-500">No orders match the filters.</td>
+            </tr>
+          )}
           {rows.map((entry) => (
             <tr key={entry.city} className="border-t border-slate-100 text-slate-600 even:bg-slate-50/50 hover:bg-brand-50/40">
-              <td className={`${firstCol} z-[1] bg-white py-2.5 font-semibold text-slate-700`}>{entry.city}</td>
+              <td className={`${firstCol} z-[1] bg-white py-2 font-semibold text-slate-700`}>{entry.city}</td>
               <td className={`${td} bg-brand-50/40 font-bold text-brand-700`}>{cell(entry.allOrders)}</td>
               {categories.map((category) => <td key={category.key} className={td}>{cell(entry.cells[category.key])}</td>)}
               <td className={`${td} font-bold text-slate-800`}>{cell(entry.rowTotal)}</td>
             </tr>
           ))}
         </tbody>
-        <tfoot>
-          <tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-800 [&>td]:sticky [&>td]:bottom-0 [&>td]:bg-slate-50">
-            <td className={`${firstCol} z-[2] py-2.5`}>Total</td>
-            <td className={`${td} text-brand-700`}>{cell(totals.allOrders)}</td>
-            {categories.map((category) => <td key={category.key} className={td}>{cell(totals.cells[category.key])}</td>)}
-            <td className={td}>{cell(totals.rowTotal)}</td>
-          </tr>
-        </tfoot>
+        {rows.length > 0 && (
+          <tfoot>
+            <tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-800 [&>td]:sticky [&>td]:bottom-0 [&>td]:bg-slate-50">
+              <td className={`${firstCol} z-[2] py-2`}>Total</td>
+              <td className={`${td} text-brand-700`}>{cell(totals.allOrders)}</td>
+              {categories.map((category) => <td key={category.key} className={td}>{cell(totals.cells[category.key])}</td>)}
+              <td className={td}>{cell(totals.rowTotal)}</td>
+            </tr>
+          </tfoot>
+        )}
       </table>
     </div>
   );
@@ -406,12 +427,28 @@ function CityCategoryMatrix({ matrix }) {
 
 function Kpi({ label, value, hint, tone }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5">
+    <div className="rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2">
       <div className="text-[9px] font-bold uppercase tracking-[0.06em] text-slate-500">{label}</div>
       <div className="mt-0.5 flex items-baseline gap-2">
-        <span className={`text-[20px] font-extrabold tabular-nums ${tone}`}>{value.toLocaleString("en-IN")}</span>
+        <span className={`text-[20px] font-extrabold tabular-nums ${tone}`}>{typeof value === "number" ? value.toLocaleString("en-IN") : value}</span>
         <span className="truncate text-[10px] text-slate-400">{hint}</span>
       </div>
+    </div>
+  );
+}
+
+// Totals of the coupon report rows shown (after every filter): "was it worth it?" in one line.
+// Cost per Redeemed Order = all their cost ÷ all their redeemed coupons (shared/campaignMetrics.js).
+function CouponTotals({ rows }) {
+  const totalCost = rows.reduce((sum, row) => sum + (Number(row.total_cost) || 0), 0);
+  const redeemed = rows.reduce((sum, row) => sum + (Number(row.coupons_redeemed) || 0), 0);
+  const perOrder = costPerRedeemedOrder(totalCost, redeemed);
+  return (
+    <div className="grid grid-cols-2 gap-3 border-b border-slate-100 px-4 py-3 sm:grid-cols-4 sm:px-5">
+      <Kpi label="Campaigns" value={rows.length} hint="in the report" tone="text-slate-800" />
+      <Kpi label="Total Cost" value={money(totalCost)} hint="fees + other cost" tone="text-slate-800" />
+      <Kpi label="Coupon Redeemed" value={redeemed} hint="completed orders" tone="text-emerald-600" />
+      <Kpi label="Cost / Redeemed Order" value={money2(perOrder)} hint="lower is better" tone="text-brand-700" />
     </div>
   );
 }
@@ -460,9 +497,8 @@ function ReportTable({ columns, rows, loading, error, loadingText, minWidth, sor
     });
   }
 
-  if (error) return <div className="m-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] leading-relaxed text-rose-700" role="alert">{error}</div>;
+  if (error) return <div className="m-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] leading-relaxed text-rose-700" role="alert">{error}</div>;
   if (loading) return <div className="px-5 py-6 text-center text-[11px] text-slate-500">{loadingText}</div>;
-  if (rows.length === 0) return <div className="px-5 py-6 text-center text-[11px] text-slate-500">{emptyText}</div>;
   return (
     <>
     <div ref={scroll.ref} style={scroll.style} className="overflow-x-auto">
@@ -477,10 +513,11 @@ function ReportTable({ columns, rows, loading, error, loadingText, minWidth, sor
                   aria-sort={active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}>
                   {/* The arrow shows only on the sorted column. On right-aligned columns it sits
                       before the name, so the name's right edge lines up with the values below. */}
-                  <button type="button" onClick={() => toggleSort(column.key)} title={`Sort by ${column.label}`}
+                  {/* A column with a `tip` explains itself on hover (dotted underline). */}
+                  <button type="button" onClick={() => toggleSort(column.key)} title={column.tip ? `${column.tip}\nClick to sort.` : `Sort by ${column.label}`}
                     className={`inline-flex items-center gap-1 uppercase tracking-[0.045em] hover:text-brand-700 ${align === "right" ? "flex-row-reverse" : ""} ${active ? "text-brand-700" : ""}`}
                     style={{ padding: 0, border: 0, background: "none", font: "inherit", cursor: "pointer" }}>
-                    <span>{column.label}</span>
+                    <span className={column.tip ? "underline decoration-dotted decoration-slate-400 underline-offset-2" : ""}>{column.label}</span>
                     {active && <span aria-hidden="true">{sort.direction === "asc" ? "▲" : "▼"}</span>}
                   </button>
                 </th>
@@ -489,6 +526,11 @@ function ReportTable({ columns, rows, loading, error, loadingText, minWidth, sor
           </tr>
         </thead>
         <tbody>
+          {rows.length === 0 && (
+            <tr className="border-t border-slate-100">
+              <td colSpan={columns.length} className="px-5 py-6 text-center text-[11px] text-slate-500">{emptyText}</td>
+            </tr>
+          )}
           {pager.pageRows.map((row, index) => (
             <tr className="border-t border-slate-100 text-slate-600 transition even:bg-slate-50/50 hover:bg-brand-50/40" key={row.id ?? `${row.campaign_id}-${index}`}>
               {columns.map((column) => {
@@ -632,7 +674,7 @@ function TrendChart({ months, metric }) {
 // Header row of a Coupon Insights card: title + note on the left, controls on the right.
 function InsightHeader({ title, note, children }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-3.5 py-2.5">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-3.5 py-2">
       <div>
         <div className="text-[11px] font-bold text-slate-700">{title}</div>
         {note && <div className="mt-0.5 text-[10px] text-slate-400">{note}</div>}
@@ -653,7 +695,8 @@ function CouponInsights() {
 
   // The trend answer carries every metric, so switching Applied / Redeemed only redraws the chart.
   const trend = useReport(getCouponTrend, { date_by: trendDateBy }, "The coupon trend could not be loaded.", monthsOf);
-  const top = useReport(getTopCampaigns, { rank_by: metric }, "The top campaigns could not be loaded.", campaignsOf);
+  const [rankBy, setRankBy] = useState(RANK_OPTIONS[0][0]); // Top 5 has its own "Rank by"
+  const top = useReport(getTopCampaigns, { rank_by: rankBy }, "The top campaigns could not be loaded.", campaignsOf);
   const issue = useReport(getIssueMonthReport, { metric }, "Coupons by issue month could not be loaded.", monthsOf);
   const redeem = useReport(getRedeemMonthReport, { metric, date_by: redeemDateBy }, "Coupons by redeem month could not be loaded.", monthsOf);
   const metricText = METRIC_LABEL[metric];
@@ -677,7 +720,7 @@ function CouponInsights() {
               onClick={() => exportCsv(`coupon-trend-${trendDateBy}`, TREND_COLUMNS, trend.rows)}>↓ Export CSV</button>
           </InsightHeader>
           {trend.error
-            ? <div className="m-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] text-rose-700" role="alert">{trend.error}</div>
+            ? <div className="m-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700" role="alert">{trend.error}</div>
             : trend.loading
               ? <div className="px-5 py-10 text-center text-[11px] text-slate-500">Loading coupon trend…</div>
               : <div className="px-2 pt-2"><TrendChart months={trend.rows} metric={metric} /></div>}
@@ -685,10 +728,12 @@ function CouponInsights() {
 
         {/* 2. Top 5 campaigns */}
         <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200">
-          <InsightHeader title={`Top 5 Campaigns by ${metricText}`}
-            note="Dense rank: campaigns with the same count share a rank, so ties can show more than 5 rows." />
+          <InsightHeader title={`Top 5 Campaigns by ${RANK_LABEL[rankBy]}`}
+            note={`${RANK_NOTES[rankBy]} Dense rank: campaigns with the same value share a rank, so ties can show more than 5 rows.`}>
+            <ChoiceSelect label="Rank by" value={rankBy} onChange={setRankBy} options={RANK_OPTIONS} />
+          </InsightHeader>
           <ReportTable columns={TOP_COLUMNS} rows={top.rows} loading={top.loading} error={top.error}
-            loadingText="Loading top campaigns…" minWidth="min-w-[820px]" emptyText={`No campaign has any ${metricText.toLowerCase()} yet.`} />
+            loadingText="Loading top campaigns…" minWidth="min-w-[1000px]" emptyText="No campaign qualifies for this ranking yet." />
         </div>
 
         {/* 3.1 Issue month */}
@@ -734,15 +779,19 @@ export default function InfluencerPerformance() {
   const ads = useReport(getAdsReport, { years: filters.years, months: filters.months, report_months: adFilters.reportMonths }, "Meta Ads performance could not be loaded.");
 
   // Client side: campaign filters (both sections), ad filters (section 2).
+  // The two search boxes are deferred: typing stays instant and the tables (thousands of orders)
+  // catch up right after, instead of being recalculated on every key.
+  const nameSearch = useDeferredValue(filters.name);
+  const profileSearch = useDeferredValue(filters.profileUrl);
   const matchesCampaign = useMemo(() => {
-    const name = filters.name.trim().toLowerCase();
-    const profile = filters.profileUrl.trim().toLowerCase();
+    const name = nameSearch.trim().toLowerCase();
+    const profile = profileSearch.trim().toLowerCase();
     return (row) =>
       isPicked(filters.categories, row.category) &&
       isPicked(filters.regions, row.region) &&
       (!name || contains(row.influencer_name, name)) &&
       (!profile || contains(row.profile_url, profile));
-  }, [filters]);
+  }, [filters.categories, filters.regions, nameSearch, profileSearch]);
 
   const couponRows = useMemo(() => coupons.rows.filter(matchesCampaign), [coupons.rows, matchesCampaign]);
   const adRows = useMemo(
@@ -813,11 +862,11 @@ export default function InfluencerPerformance() {
   const recordCount = (n) => `${n} record${n === 1 ? "" : "s"}`;
 
   return (
-    <section className="mx-auto min-h-[calc(100vh-155px)] w-full max-w-[1400px] px-3.5 py-[22px] text-ink-800 sm:px-5 md:px-[3.5%] md:py-7 md:pb-[42px]">
+    <section className="mx-auto min-h-[calc(100vh-155px)] w-full max-w-[1400px] px-3 py-4 text-ink-800 sm:px-4 md:px-[2.5%] md:py-5 md:pb-8">
       <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-slate-500">Campaign analytics</div>
-          <h1 className="mb-[7px] mt-2 text-[19px] font-bold tracking-[-0.35px] text-ink-800 md:text-[22px]">Influencer Performance</h1>
+          <h1 className="mb-1 mt-1 text-[17px] font-bold tracking-[-0.3px] text-ink-800 md:text-[19px]">Influencer Performance</h1>
           <p className="m-0 max-w-[720px] text-xs leading-relaxed text-slate-500">Coupon results and Meta Ads results per influencer campaign.</p>
         </div>
         <span className="rounded-full border border-brand-100 bg-brand-50 px-[11px] py-2 text-[10px] font-bold tracking-wide text-brand-700">VIEW ONLY</span>
@@ -846,6 +895,7 @@ export default function InfluencerPerformance() {
           <div>
             <div className="text-[13px] font-bold text-slate-700">Influencer Coupon Report</div>
             <div className="mt-0.5 text-[10px] text-slate-400">Campaigns with a Live Date and a coupon code. Orders counted from Live Date to Coupon End Date.</div>
+            <div className="mt-0.5 text-[10px] text-slate-400">Coupons belong to the whole campaign, not to one post: a campaign's posts share one coupon code, so its orders cannot be split by post.</div>
           </div>
           <div className="flex items-center gap-3">
             <span className="text-[10px] text-slate-500">{recordCount(couponRows.length)}</span>
@@ -853,8 +903,9 @@ export default function InfluencerPerformance() {
               onClick={() => exportCsv("influencer-coupon-report", COUPON_COLUMNS, couponRows)}>↓ Export CSV</button>
           </div>
         </div>
+        {!coupons.loading && !coupons.error && <CouponTotals rows={couponRows} />}
         <ReportTable columns={COUPON_COLUMNS} rows={couponRows} loading={coupons.loading} error={coupons.error}
-          loadingText="Loading coupon report…" minWidth="min-w-[1150px]" />
+          loadingText="Loading coupon report…" minWidth="min-w-[1280px]" />
       </section>
 
       {/* Ad filters — section 2 only */}
@@ -921,25 +972,25 @@ export default function InfluencerPerformance() {
         </div>
 
         {!orders.error && !orders.loading && orderRows.length > 0 && (
-          <div className="mx-4 mt-4 rounded-lg border border-slate-100 bg-slate-50/60 px-3.5 py-2.5 sm:mx-5">
+          <div className="mx-4 mt-4 rounded-lg border border-slate-100 bg-slate-50/60 px-3.5 py-2 sm:mx-5">
             <StatusLegend slices={statusSlices} total={orderRows.length} />
           </div>
         )}
 
         {orders.error ? (
-          <div className="m-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] leading-relaxed text-rose-700 sm:mx-5" role="alert">{orders.error}</div>
+          <div className="m-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] leading-relaxed text-rose-700 sm:mx-5" role="alert">{orders.error}</div>
         ) : (
           <div className="grid grid-cols-1 gap-4 p-4 sm:px-5 lg:grid-cols-[230px_minmax(0,1fr)]">
             {/* Left: order status distribution, then the customer order summary under it */}
             <div className="flex flex-col gap-3 self-start">
               <div className="rounded-xl border border-slate-200">
-                <div className="border-b border-slate-100 px-3.5 py-2.5 text-[11px] font-bold text-slate-700">Order Status</div>
+                <div className="border-b border-slate-100 px-3.5 py-2 text-[11px] font-bold text-slate-700">Order Status</div>
                 {orders.loading
                   ? <div className="px-3 py-8 text-center text-[11px] text-slate-500">Loading…</div>
                   : <StatusDonut slices={statusSlices} total={orderRows.length} />}
               </div>
               <div className="rounded-xl border border-slate-200">
-                <div className="border-b border-slate-100 px-3.5 py-2.5 text-[11px] font-bold text-slate-700">Customer Order Summary</div>
+                <div className="border-b border-slate-100 px-3.5 py-2 text-[11px] font-bold text-slate-700">Customer Order Summary</div>
                 <div className="flex flex-col gap-2 p-3">
                   <Kpi label="COD Orders" value={orders.loading ? 0 : paymentCounts.cod} hint="paylater" tone="text-amber-600" />
                   <Kpi label="Prepaid Orders" value={orders.loading ? 0 : paymentCounts.prepaid} hint="not paylater" tone="text-emerald-600" />
@@ -949,14 +1000,14 @@ export default function InfluencerPerformance() {
 
             {/* Right: orders */}
             <div className="min-w-0 self-start overflow-hidden rounded-xl border border-slate-200">
-              <div className="border-b border-slate-100 px-3.5 py-2.5 text-[11px] font-bold text-slate-700">Orders</div>
+              <div className="border-b border-slate-100 px-3.5 py-2 text-[11px] font-bold text-slate-700">Orders</div>
               <ReportTable columns={ORDER_COLUMNS} rows={orderRows} loading={orders.loading} error=""
                 loadingText="Loading orders…" minWidth="min-w-[1600px]" />
             </div>
 
             {/* Full width: orders by City × Category */}
             <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 lg:col-span-2">
-              <div className="border-b border-slate-100 px-3.5 py-2.5">
+              <div className="border-b border-slate-100 px-3.5 py-2">
                 <div className="text-[11px] font-bold text-slate-700">Orders by City &amp; Category</div>
                 <div className="mt-0.5 text-[10px] text-slate-400">
                   All Orders counts every status; the category columns, Row Total and Total row follow the Order Status filter.

@@ -5,7 +5,7 @@
 //   • Cloudflare Workers          production (worker entry added in Part C)
 // It handles CORS, finds the route, checks the sign-in token and turns errors into
 // { "error": { "code", "message" } }.
-import { requireUser } from "./auth.js";
+import { tokenClaims, userFromClaims, loadUser, sameUser } from "./auth.js";
 import { HttpError, isCreated, jsonResponse, readJson } from "./http.js";
 import { buildRoutes, PUBLIC_ROUTES } from "./routes.js";
 
@@ -33,10 +33,31 @@ export async function handleRequest(request, { db, config, log = console }) {
     if (!match) throw new HttpError(404, "NOT_FOUND", "Not found.");
 
     const isPublic = PUBLIC_ROUTES.has(`${request.method} ${path.replace(/\/$/, "")}`);
-    const me = isPublic ? null : await requireUser(request.headers.get("Authorization"), db, config);
-    const body = request.method === "GET" ? {} : await readJson(request);
+    const isRead = request.method === "GET";
+    const run = (me, body = {}) => match.handler({ db, config, params: match.params, query: url.searchParams, body, me, request });
 
-    const result = await match.handler({ db, config, params: match.params, query: url.searchParams, body, me, request });
+    let result;
+    if (isPublic) {
+      result = await run(null, isRead ? {} : await readJson(request));
+    } else {
+      const claims = await tokenClaims(request.headers.get("Authorization"), config);
+      if (isRead) {
+        // A read starts at once with the user from the token, while the database check of that user
+        // runs alongside it: one database wait instead of two in a row. Nothing is sent back until
+        // the check has passed, and if the user changed since sign-in (name, email or roles) the
+        // read is run again with the database user. GET routes only read, so an early start is safe.
+        const fromToken = userFromClaims(claims);
+        const [checked, early] = await Promise.allSettled([loadUser(claims, db), run(fromToken)]);
+        if (checked.status === "rejected") throw checked.reason;
+        if (!sameUser(checked.value, fromToken)) result = await run(checked.value);
+        else if (early.status === "rejected") throw early.reason;
+        else result = early.value;
+      } else {
+        // Writes wait for the database check before they start.
+        const me = await loadUser(claims, db);
+        result = await run(me, await readJson(request));
+      }
+    }
     return isCreated(result) ? jsonResponse(201, result.body, cors) : jsonResponse(200, result, cors);
   } catch (error) {
     if (error instanceof HttpError) {

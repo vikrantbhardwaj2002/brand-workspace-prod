@@ -6,7 +6,7 @@ import {
   listCampaigns, getCampaign, createCampaign, updateCampaign, addCampaignActivity, listEditingGoLive,
   toPipelineSummaryRow, toPipelineDialogCampaign,
 } from "./services/campaigns.js";
-import { listAdVideos, createAdVideo, updateAdVideo, addAdVideoActivity } from "./services/adVideos.js";
+import { listAdVideos, createAdVideo, updateAdVideo, updateAdVideoAds, addAdVideoActivity } from "./services/adVideos.js";
 import {
   listAgencies, createAgency, updateAgency,
   listActiveServiceCatalog, listCategories, listAllServices, createCategory, createService,
@@ -53,6 +53,7 @@ export function buildRoutes() {
   r.get("/campaigns/:id/ad-videos", ({ db, params }) => listAdVideos(db, idParam(params.id)));
   r.post("/campaigns/:id/ad-videos", async ({ db, params, body, me }) => created(await createAdVideo(db, idParam(params.id), body, me)));
   r.patch("/ad-videos/:id", ({ db, params, body, me }) => updateAdVideo(db, idParam(params.id), body, me));
+  r.patch("/ad-videos/:id/ads", ({ db, params, body, me }) => updateAdVideoAds(db, idParam(params.id), body, me));
   r.post("/ad-videos/:id/activities", ({ db, params, body, me }) => addAdVideoActivity(db, idParam(params.id), body, me));
 
   // EDITING & GO-LIVE (one row per ad video)
@@ -67,7 +68,7 @@ export function buildRoutes() {
   // INFLUENCER PERFORMANCE (view only; date filters here, every other filter in the browser)
   r.get("/influencer-performance/coupons", ({ db, query }) => listCouponReport(db, query));
   r.get("/influencer-performance/ads", ({ db, query }) => listAdsReport(db, query));
-  r.get("/influencer-performance/orders", ({ db, query }) => listOrdersReport(db, query));
+  r.get("/influencer-performance/orders", ({ db, query, me }) => listOrdersReport(db, query, me)); // mobile masked unless admin
   r.get("/influencer-performance/coupon-trend", ({ db, query }) => couponTrend(db, query));
   r.get("/influencer-performance/top-campaigns", ({ db, query }) => topCampaigns(db, query));
   r.get("/influencer-performance/issue-month", ({ db, query }) => issueMonthReport(db, query));

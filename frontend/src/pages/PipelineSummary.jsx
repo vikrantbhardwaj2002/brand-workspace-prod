@@ -4,6 +4,7 @@ import {
   getPipelineCampaign,
   addCampaignActivity,
   addAdVideoActivity,
+  updateAdVideoAds,
 } from "../utils/api";
 import { useAuth } from "../context/AuthContext";
 import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
@@ -223,7 +224,7 @@ function toneOf(item) {
 /* ── Small UI pieces ────────────────────────────────────────────────────── */
 
 const ghostButton =
-  "rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-600 transition hover:border-brand-300 hover:text-brand-700 disabled:opacity-50";
+  "rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-semibold text-slate-600 transition hover:border-brand-300 hover:text-brand-700 disabled:opacity-50";
 
 const compactSelect =
   "h-[28px] rounded-lg border border-slate-200 bg-white px-2 text-[10px] font-semibold text-slate-600 outline-none transition focus:border-brand-500";
@@ -233,27 +234,23 @@ function MultiSelect({ label, allLabel, options, selected, onChange }) {
   return (
     <SearchableMultiSelect label={label} allLabel={allLabel} options={options} selected={selected} onChange={onChange}
       className="min-w-[150px]" highlightActive
-      triggerClass="h-[36px] w-full rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-600 outline-none focus:border-brand-500" />
+      triggerClass="h-[30px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[10px] text-slate-600 outline-none focus:border-brand-500" />
   );
 }
 
-function Panel({ title, subtitle, actions, children, className = "mb-4" }) {
+function Panel({ title, subtitle, actions, children, className = "mb-7" }) {
   return (
     <section className={`overflow-hidden rounded-[14px] border border-slate-200/80 bg-white shadow-[0_4px_18px_rgba(37,33,58,0.035)] ${className}`}>
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-3 pt-4 sm:px-5">
         <div>
-          <h2 className="m-0 text-[13px] font-bold text-ink-800">{title}</h2>
-          {subtitle && <p className="m-0 mt-0.5 text-[10px] text-slate-500">{subtitle}</p>}
+          <h2 className="m-0 text-[12px] font-bold text-ink-800">{title}</h2>
+          {subtitle && <p className="m-0 mt-1 text-[10px] text-slate-500">{subtitle}</p>}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
       {children}
     </section>
   );
-}
-
-function Empty({ children = "No profiles for this filter." }) {
-  return <div className="px-5 pb-8 pt-4 text-center text-[11px] text-slate-500">{children}</div>;
 }
 
 /*
@@ -271,8 +268,6 @@ function SummaryTable({ firstLabel, groups, columns, onDrill, minWidth = 960 }) 
     return col ? col.value(g.summary) : null;
   }, { key: "submitted", direction: "desc" });
   const show = (col, s) => (col.format ? col.format(col.value(s), s) : col.value(s));
-
-  if (!groups.length) return <Empty />;
 
   const cell = (col, rows, s, label) => {
     const text = show(col, s);
@@ -292,36 +287,43 @@ function SummaryTable({ firstLabel, groups, columns, onDrill, minWidth = 960 }) 
         <table className="w-full border-collapse text-center text-[11px]" style={{ minWidth }}>
           <thead>
             <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg">
-              <SortableTh sortKey="__label" sort={sort} onToggle={toggle} align="center" className="whitespace-nowrap px-3 py-2.5 text-center">
+              <SortableTh sortKey="__label" sort={sort} onToggle={toggle} align="center" className="whitespace-nowrap px-3 py-2 text-center">
                 {firstLabel}
               </SortableTh>
               {columns.map((c) => (
                 <SortableTh key={c.key} sortKey={c.key} sort={sort} onToggle={toggle} align="center" title={c.tip}
-                  className="px-3 py-2.5 text-center leading-tight">
+                  className="px-3 py-2 text-center leading-tight">
                   {c.label}
                 </SortableTh>
               ))}
             </tr>
           </thead>
           <tbody>
+            {!groups.length && (
+              <tr>
+                <td colSpan={columns.length + 1} className="px-5 pb-8 pt-4 text-center text-[11px] text-slate-500">No profiles for this filter.</td>
+              </tr>
+            )}
             {sorted.map((g) => (
               <tr key={g.label} className="transition even:bg-slate-50/80 hover:bg-brand-50/50">
-                <td className="whitespace-nowrap px-3 py-2.5 font-semibold text-ink-800">{g.label}</td>
+                <td className="whitespace-nowrap px-3 py-2 font-semibold text-ink-800">{g.label}</td>
                 {columns.map((c) => (
-                  <td key={c.key} className="whitespace-nowrap px-3 py-2.5 tabular-nums text-slate-700">{cell(c, g.rows, g.summary, g.label)}</td>
+                  <td key={c.key} className="whitespace-nowrap px-3 py-2 tabular-nums text-slate-700">{cell(c, g.rows, g.summary, g.label)}</td>
                 ))}
               </tr>
             ))}
-            <tr className="border-t border-slate-200 font-bold">
-              <td className="px-3 py-3 text-ink-800">Total</td>
-              {columns.map((c) => (
-                <td key={c.key} className="whitespace-nowrap px-3 py-3 tabular-nums text-ink-800">{cell(c, allRows, total, "Total")}</td>
-              ))}
-            </tr>
+            {groups.length > 0 && (
+              <tr className="border-t border-slate-200 font-bold">
+                <td className="px-3 py-2.5 text-ink-800">Total</td>
+                {columns.map((c) => (
+                  <td key={c.key} className="whitespace-nowrap px-3 py-2.5 tabular-nums text-ink-800">{cell(c, allRows, total, "Total")}</td>
+                ))}
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
-      <div className="h-4" />
+      <div className="h-5" />
     </>
   );
 }
@@ -374,7 +376,7 @@ const EDITOR_BARS = {
 
 function StageLegend({ bars }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 pb-3 text-[10px] text-slate-500 sm:px-5">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 pb-4 text-[10px] text-slate-500 sm:px-5">
       {bars.groups.map((g) => (
         <span key={g.key} className="inline-flex items-center gap-1.5" title={g.tip}>
           <span className={`inline-block h-3 w-3 rounded-[3px] ${bars.colors[g.key].bg}`} aria-hidden="true" />
@@ -402,15 +404,13 @@ function StageBars({ bars, firstLabel, groups, columns, onDrill }) {
   const max = Math.max(1, ...computed.map((g) => g.summary.submitted));
   const show = (col, s) => (col.format ? col.format(col.value(s), s) : col.value(s));
 
-  if (!groups.length) return <Empty />;
-
   const row = (label, rows, s, isTotal) => (
     <tr key={label} className={isTotal ? "border-t border-slate-200 font-bold" : "transition even:bg-slate-50/80 hover:bg-brand-50/50"}>
-      <td className={`whitespace-nowrap px-3 py-2.5 text-left ${isTotal ? "text-ink-800" : "font-semibold text-ink-800"}`}>{label}</td>
-      <td className="whitespace-nowrap px-3 py-2.5 text-center text-[12px] font-bold tabular-nums text-ink-800">{s.submitted}</td>
-      <td className="w-[44%] min-w-[260px] px-3 py-2.5">
+      <td className={`whitespace-nowrap px-3 py-2 text-left ${isTotal ? "text-ink-800" : "font-semibold text-ink-800"}`}>{label}</td>
+      <td className="whitespace-nowrap px-3 py-2 text-center text-[11px] font-bold tabular-nums text-ink-800">{s.submitted}</td>
+      <td className="w-[44%] min-w-[260px] px-3 py-2">
         <div className="flex items-center">
-          <div className="flex h-6 gap-[2px]" style={{ width: `${isTotal ? 100 : (s.submitted / max) * 100}%` }}>
+          <div className="flex h-5 gap-[2px]" style={{ width: `${isTotal ? 100 : (s.submitted / max) * 100}%` }}>
             {bars.groups.map((g) => {
               const n = bars.count(s, g.key);
               if (!n) return null;
@@ -421,7 +421,7 @@ function StageBars({ bars, firstLabel, groups, columns, onDrill }) {
                   title={`${g.label}: ${n} (${pct(n, s.submitted)})`}
                   aria-label={`${label}, ${g.label}: ${n}`}
                   onClick={() => onDrill(`${label} · ${g.label}`, rows.filter((r) => bars.groupOf(r) === g.key))}
-                  className={`flex h-full min-w-[22px] items-center justify-center rounded-[4px] text-[10px] font-bold tabular-nums transition hover:opacity-85 ${bars.colors[g.key].bg} ${bars.colors[g.key].text}`}
+                  className={`flex h-full min-w-[20px] items-center justify-center rounded-[4px] text-[10px] font-bold tabular-nums transition hover:opacity-85 ${bars.colors[g.key].bg} ${bars.colors[g.key].text}`}
                   style={{ flexGrow: n, flexBasis: 0 }}
                 >
                   {n}
@@ -432,27 +432,32 @@ function StageBars({ bars, firstLabel, groups, columns, onDrill }) {
         </div>
       </td>
       {columns.map((c) => (
-        <td key={c.key} className="whitespace-nowrap px-3 py-2.5 text-center tabular-nums text-slate-700">{show(c, s)}</td>
+        <td key={c.key} className="whitespace-nowrap px-3 py-2 text-center tabular-nums text-slate-700">{show(c, s)}</td>
       ))}
     </tr>
   );
 
   return (
-    <div className="overflow-x-auto px-4 pb-4 sm:px-5">
+    <div className="overflow-x-auto px-4 pb-5 sm:px-5">
       <table className="w-full min-w-[720px] border-collapse text-[11px]">
         <thead>
           <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg">
-            <SortableTh sortKey="__label" sort={sort} onToggle={toggle} className="px-3 py-2.5 text-left">{firstLabel}</SortableTh>
-            <SortableTh sortKey="__total" sort={sort} onToggle={toggle} align="center" className="px-3 py-2.5 text-center">{bars.totalHeader}</SortableTh>
-            <SortableTh sortKey="__total" sort={sort} onToggle={toggle} className="px-3 py-2.5 text-left" title="The bar splits the total by stage; its length compares rows.">{bars.header}</SortableTh>
+            <SortableTh sortKey="__label" sort={sort} onToggle={toggle} className="px-3 py-2 text-left">{firstLabel}</SortableTh>
+            <SortableTh sortKey="__total" sort={sort} onToggle={toggle} align="center" className="px-3 py-2 text-center">{bars.totalHeader}</SortableTh>
+            <SortableTh sortKey="__total" sort={sort} onToggle={toggle} className="px-3 py-2 text-left" title="The bar splits the total by stage; its length compares rows.">{bars.header}</SortableTh>
             {columns.map((c) => (
-              <SortableTh key={c.key} sortKey={c.key} sort={sort} onToggle={toggle} align="center" title={c.tip} className="px-3 py-2.5 text-center leading-tight">{c.label}</SortableTh>
+              <SortableTh key={c.key} sortKey={c.key} sort={sort} onToggle={toggle} align="center" title={c.tip} className="px-3 py-2 text-center leading-tight">{c.label}</SortableTh>
             ))}
           </tr>
         </thead>
         <tbody>
+          {!groups.length && (
+            <tr>
+              <td colSpan={columns.length + 3} className="px-5 pb-8 pt-4 text-center text-[11px] text-slate-500">No profiles for this filter.</td>
+            </tr>
+          )}
           {computed.map((g) => row(g.label, g.rows, g.summary, false))}
-          {row("Total", allRows, total, true)}
+          {groups.length > 0 && row("Total", allRows, total, true)}
         </tbody>
       </table>
     </div>
@@ -545,27 +550,27 @@ function ProfilesDialog({ title, rows, onClose }) {
           <table className="w-full min-w-[760px] border-collapse text-center text-[11px]">
             <thead>
               <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-[#f5f3ff]">
-                <SortableTh sortKey="influencer_name" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">Profile</SortableTh>
-                <SortableTh sortKey="date" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">Date</SortableTh>
-                <SortableTh sortKey="category" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">Category</SortableTh>
-                <SortableTh sortKey="poc" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">POC</SortableTh>
-                <SortableTh sortKey="approval_status" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">Approval</SortableTh>
-                <SortableTh sortKey="editor_status" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">Editor</SortableTh>
-                <SortableTh sortKey="perf_team_status" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">Perf</SortableTh>
-                <SortableTh sortKey="amount" sort={sort} onToggle={toggle} align="center" className="px-2 py-2.5">Total cost</SortableTh>
+                <SortableTh sortKey="influencer_name" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Profile</SortableTh>
+                <SortableTh sortKey="date" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Date</SortableTh>
+                <SortableTh sortKey="category" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Category</SortableTh>
+                <SortableTh sortKey="poc" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">POC</SortableTh>
+                <SortableTh sortKey="approval_status" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Approval</SortableTh>
+                <SortableTh sortKey="editor_status" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Editor</SortableTh>
+                <SortableTh sortKey="perf_team_status" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Perf</SortableTh>
+                <SortableTh sortKey="amount" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Total cost</SortableTh>
               </tr>
             </thead>
             <tbody>
               {pager.pageRows.map((r) => (
                 <tr key={r.id} className="even:bg-slate-50/80 hover:bg-brand-50/50">
-                  <td className="px-2 py-2 font-semibold text-ink-800">{r.influencer_name}{r.video_no ? ` · Ad Video ${r.video_no}` : ""}</td>
-                  <td className="px-2 py-2 text-slate-600">{r.date || "—"}</td>
-                  <td className="px-2 py-2 text-slate-600">{categoryOf(r)}</td>
-                  <td className="px-2 py-2 text-slate-600">{pocOf(r)}</td>
-                  <td className="px-2 py-2"><Badge status={r.approval_status} /></td>
-                  <td className="px-2 py-2"><Badge status={editorLabel(r)} /></td>
-                  <td className="px-2 py-2"><Badge status={perfLabel(r)} /></td>
-                  <td className="px-2 py-2 text-slate-700">{money(r.amount)}</td>
+                  <td className="px-2 py-1.5 font-semibold text-ink-800">{r.influencer_name}{r.video_no ? ` · Ad Video ${r.video_no}` : ""}</td>
+                  <td className="px-2 py-1.5 text-slate-600">{r.date || "—"}</td>
+                  <td className="px-2 py-1.5 text-slate-600">{categoryOf(r)}</td>
+                  <td className="px-2 py-1.5 text-slate-600">{pocOf(r)}</td>
+                  <td className="px-2 py-1.5"><Badge status={r.approval_status} /></td>
+                  <td className="px-2 py-1.5"><Badge status={editorLabel(r)} /></td>
+                  <td className="px-2 py-1.5"><Badge status={perfLabel(r)} /></td>
+                  <td className="px-2 py-1.5 text-slate-700">{money(r.amount)}</td>
                 </tr>
               ))}
             </tbody>
@@ -822,6 +827,15 @@ export default function PipelineSummary() {
     load();
   }
 
+  // Ads Name / Ads Code (perf dialog): the perf status stays the same.
+  async function saveAds(ads) {
+    const id = dialog.campaign.id;
+    await updateAdVideoAds(dialog.videoId, ads);
+    const fresh = await getPipelineCampaign(id);
+    setDialog((d) => (d ? { ...d, campaign: fresh } : d));
+    load();
+  }
+
   const dialogVideo = dialog?.videoId ? dialog.campaign.ad_videos.find((v) => v.id === dialog.videoId) : null;
 
   const exportNeedsAction = () =>
@@ -870,13 +884,13 @@ export default function PipelineSummary() {
   ];
 
   return (
-    <section className="mx-auto min-h-[calc(100vh-155px)] w-full max-w-[1400px] px-3.5 py-[22px] text-ink-800 sm:px-5 md:px-[3.5%] md:py-7 md:pb-[42px]">
+    <section className="mx-auto min-h-[calc(100vh-155px)] w-full max-w-[1400px] px-3 py-4 text-ink-800 sm:px-4 md:px-[2.5%] md:py-5 md:pb-8">
       {/* Header + period filter */}
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-brand-600">Campaign analytics</div>
-          <h1 className="mb-[7px] mt-2 text-[19px] font-bold tracking-[-0.35px] text-ink-800 md:text-[22px]">Pipeline Summary</h1>
-          <p className="m-0 max-w-[720px] text-xs leading-relaxed text-slate-500">
+          <h1 className="mb-1 mt-1 text-[17px] font-bold tracking-[-0.3px] text-ink-800 md:text-[19px]">Pipeline Summary</h1>
+          <p className="m-0 max-w-[720px] text-[11px] leading-snug text-slate-500">
             Where every campaign stands, and who has to act next. Filtered by campaign month, not live date.
           </p>
         </div>
@@ -890,32 +904,32 @@ export default function PipelineSummary() {
         </div>
       </div>
       {refreshedAt && (
-        <div className="-mt-3 mb-4 text-right text-[10px] text-slate-400">
+        <div className="-mt-2 mb-4 text-right text-[10px] text-slate-400">
           Last refreshed {refreshedAt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
         </div>
       )}
 
       {error && (
-        <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[11px] leading-relaxed text-rose-700" role="alert">
+        <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] leading-relaxed text-rose-700" role="alert">
           {error}
         </div>
       )}
 
       {/* KPIs */}
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <div className="mb-7 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
         {kpis.map((k) => (
           <button
             key={k.label}
             type="button"
             title={k.tip}
             onClick={() => setDrill({ title: k.label, rows: k.rows })}
-            className="group relative flex flex-col gap-1.5 overflow-hidden rounded-[14px] border border-slate-200/80 bg-white px-4 pb-3 pt-4 text-left shadow-[0_4px_18px_rgba(37,33,58,0.035)] transition hover:-translate-y-0.5 hover:shadow-[0_10px_26px_rgba(37,33,58,0.08)]"
+            className="group relative flex flex-col gap-1.5 overflow-hidden rounded-[12px] border border-slate-200/80 bg-white px-4 pb-3 pt-4 text-left shadow-[0_4px_18px_rgba(37,33,58,0.035)] transition hover:-translate-y-0.5 hover:shadow-[0_10px_26px_rgba(37,33,58,0.08)]"
           >
             <span className={`absolute inset-x-0 top-0 h-[3px] ${k.accent}`} aria-hidden="true" />
             <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
               {k.label}
             </span>
-            <span className="text-[24px] font-extrabold leading-none tracking-tight text-ink-800">{loading && !rows.length ? "…" : k.value}</span>
+            <span className="text-[20px] font-extrabold leading-none tracking-tight text-ink-800">{loading && !rows.length ? "…" : k.value}</span>
             <span className="text-[10px] leading-snug text-slate-500">{k.sub}</span>
             {k.delta}
           </button>
@@ -923,7 +937,7 @@ export default function PipelineSummary() {
       </div>
 
       <BreakdownPanel
-        className="mb-4"
+        className="mb-7"
         title="Category"
         subtitle="Each bar is one category: its length is profiles submitted, its segments the approval stages."
         firstLabel="Category"
@@ -935,7 +949,7 @@ export default function PipelineSummary() {
       />
 
       <BreakdownPanel
-        className="mb-4"
+        className="mb-7"
         title="Team progress"
         subtitle="Each bar is one POC. Switch to Table for every count, including Editor assigned."
         firstLabel="POC"
@@ -948,7 +962,7 @@ export default function PipelineSummary() {
       />
 
       <BreakdownPanel
-        className="mb-4"
+        className="mb-7"
         title="Editors"
         subtitle="Each bar is one editor: its length is ad videos assigned, its segments the editing stages."
         firstLabel="Editor"
@@ -990,23 +1004,27 @@ export default function PipelineSummary() {
           </>
         }
       >
-        {items.length === 0 ? (
-          <Empty>{allItems.length ? "Nothing matches these filters." : "No profiles for this filter."}</Empty>
-        ) : (
-          <>
-          <div ref={itemsScroll.ref} style={itemsScroll.style} className="overflow-x-auto px-4 pb-4 sm:px-5">
+        <>
+          <div ref={itemsScroll.ref} style={itemsScroll.style} className="overflow-x-auto px-4 pb-5 sm:px-5">
             <table className="w-full min-w-[760px] border-collapse text-center text-[11px]">
               <thead>
                 <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-[#f5f3ff]">
-                  <SortableTh sortKey="profile" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2.5">Profile</SortableTh>
-                  <SortableTh sortKey="stage" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2.5">Stage</SortableTh>
-                  <SortableTh sortKey="actor" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2.5">Waiting on</SortableTh>
-                  <SortableTh sortKey="since" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2.5">Waiting since</SortableTh>
-                  <SortableTh sortKey="days" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2.5" title="Today minus Waiting since, in whole days.">Days waiting</SortableTh>
-                  <SortableTh sortKey="sentBack" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2.5" title="Times this stage was sent back (Changes Requested; editor also Sent for approval → WIP; perf Rejected).">Times sent back</SortableTh>
+                  <SortableTh sortKey="profile" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2">Profile</SortableTh>
+                  <SortableTh sortKey="stage" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2">Stage</SortableTh>
+                  <SortableTh sortKey="actor" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2">Waiting on</SortableTh>
+                  <SortableTh sortKey="since" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2">Waiting since</SortableTh>
+                  <SortableTh sortKey="days" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2" title="Today minus Waiting since, in whole days.">Days waiting</SortableTh>
+                  <SortableTh sortKey="sentBack" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2" title="Times this stage was sent back (Changes Requested; editor also Sent for approval → WIP; perf Rejected).">Times sent back</SortableTh>
                 </tr>
               </thead>
               <tbody>
+                {items.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-5 pb-8 pt-4 text-center text-[11px] text-slate-500">
+                      {allItems.length ? "Nothing matches these filters." : "No profiles for this filter."}
+                    </td>
+                  </tr>
+                )}
                 {itemsPager.pageRows.map((i) => {
                   const over = (i.days ?? 0) > threshold;
                   return (
@@ -1038,8 +1056,7 @@ export default function PipelineSummary() {
             </table>
           </div>
           <Pagination pager={itemsPager} label="profiles" />
-          </>
-        )}
+        </>
       </Panel>
 
       {drill && <ProfilesDialog title={drill.title} rows={drill.rows} onClose={() => setDrill(null)} />}
@@ -1060,6 +1077,7 @@ export default function PipelineSummary() {
           user={user}
           onClose={() => setDialog(null)}
           onAdd={addStatusActivity}
+          onSaveAds={saveAds}
         />
       )}
     </section>

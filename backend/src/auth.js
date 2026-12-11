@@ -44,13 +44,37 @@ export async function verifyToken(token, config) {
 }
 
 // Every route except POST /auth/login and GET /health needs "Authorization: Bearer <token>".
-// The user is re-read from the database so a deactivated user or a changed role takes effect at once.
-export async function requireUser(authorization, db, config) {
+// Checking a request has two parts (app.js runs them):
+//   1. tokenClaims  — the signature and expiry of the token. No database.
+//   2. loadUser     — the user re-read from the database, so a deactivated user or a changed role
+//                     takes effect at once, not when the token expires.
+const signInAgain = () => new HttpError(401, "UNAUTHORIZED", "Please sign in again.");
+
+export async function tokenClaims(authorization, config) {
   const match = /^Bearer (.+)$/i.exec(authorization ?? "");
   const claims = match && (await verifyToken(match[1], config));
-  if (!claims) throw new HttpError(401, "UNAUTHORIZED", "Please sign in again.");
-  const user = await db.get("SELECT id, name, email, is_active FROM users WHERE id = ?", claims.sub);
-  if (!user || !user.is_active) throw new HttpError(401, "UNAUTHORIZED", "Please sign in again.");
-  const roles = (await db.all("SELECT role FROM user_roles WHERE user_id = ? ORDER BY role", user.id)).map((r) => r.role);
-  return { id: user.id, name: user.name, email: user.email, roles };
+  if (!claims) throw signInAgain();
+  return claims;
 }
+
+// The user as the token says it was at sign-in (login puts name, email and roles in it).
+export const userFromClaims = (claims) => ({
+  id: claims.sub, name: claims.name, email: claims.email, roles: Array.isArray(claims.roles) ? claims.roles : [],
+});
+
+export async function loadUser(claims, db) {
+  // The user and their roles are read together (one database trip's wait instead of two).
+  const [user, roleRows] = await Promise.all([
+    db.get("SELECT id, name, email, is_active FROM users WHERE id = ?", claims.sub),
+    db.all("SELECT role FROM user_roles WHERE user_id = ? ORDER BY role", claims.sub),
+  ]);
+  if (!user || !user.is_active) throw signInAgain();
+  return { id: user.id, name: user.name, email: user.email, roles: roleRows.map((r) => r.role) };
+}
+
+// True when the database user is still the one in the token (same name, email and roles).
+export function sameUser(a, b) {
+  const roles = (u) => [...u.roles].sort().join(",");
+  return a.id === b.id && a.name === b.name && a.email === b.email && roles(a) === roles(b);
+}
+

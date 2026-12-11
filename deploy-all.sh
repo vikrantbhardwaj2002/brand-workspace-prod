@@ -4,7 +4,7 @@
 #   2. backs up the D1 database  → backend/backups/backup-<date-time>.sql
 #   3. applies new database migrations (nothing happens if there are none)
 #   4. deploys the backend API, then checks it answers
-#   5. builds and deploys the frontend
+#   5. builds and deploys the frontend, then checks the API answers through the site's /api/
 # Stops at the first step that fails, so the frontend never goes out without its backend.
 #
 # Run from the repository root:   npm run deploy:all
@@ -48,7 +48,9 @@ done_step "API is up"
 
 step "6/6 Building and deploying the frontend"
 npm --prefix frontend run deploy
-done_step "frontend deployed"
+curl -fsS --retry 5 --retry-delay 3 "$SITE_URL/api/v1/health" | grep -q '"ok"' \
+  || fail "The site is up, but the API through it ($SITE_URL/api/v1/health) did not answer. See backend/DEPLOYMENT.md, Part 6."
+done_step "frontend deployed, API answers through the site"
 
 printf '\n\033[1;32m✓ All deployed in %ss.\033[0m  Site: %s  (refresh with Cmd+Shift+R)\n' "$((SECONDS - START_ALL))" "$SITE_URL"
 echo "If something is wrong: backend → cd backend && npx wrangler rollback ; data → backend/DEPLOYMENT.md section 4.2"

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { downloadCsv } from "../utils/csv";
+import { downloadWorkbook } from "../utils/excel";
+import { campaignsSheet, postsSheet } from "../utils/campaignExport";
 
 /* ------------------------------------------------------------------ *
  *  Column catalogue (fixed + optional)                               *
@@ -21,7 +22,10 @@ const FIELDS = [
   { id: "views", label: "Views", numeric: true },
   { id: "total_engagement", label: "Engagement", numeric: true },
   { id: "approval_status", label: "Approval status" },
-  { id: "platform", label: "Platform" },
+  { id: "platform", label: "Platforms" },
+  { id: "posts_summary", label: "Posts" }, // "Instagram ×2 · YouTube"
+  { id: "posts_count", label: "Posts count", numeric: true },
+  { id: "posts_live", label: "Posts live", numeric: true },
   { id: "region", label: "Region" },
   { id: "city", label: "City" },
   { id: "content_type", label: "Content type" },
@@ -29,6 +33,7 @@ const FIELDS = [
   { id: "coupon_code", label: "Coupon code" },
   { id: "coupons_applied", label: "Coupons applied", numeric: true },
   { id: "coupons_redeemed", label: "Coupons redeemed", numeric: true },
+  { id: "cost_per_redeemed_order", label: "Cost / redeemed order", numeric: true }, // total cost ÷ coupons redeemed
   { id: "profile_url", label: "Profile URL" },
   { id: "video_link", label: "Video link" },
   { id: "influencer_fee", label: "Influencer fee", numeric: true },
@@ -41,7 +46,6 @@ const FIELDS = [
   { id: "saves", label: "Saves", numeric: true },
   { id: "male_audience_pct", label: "Male audience %", numeric: true },
   { id: "female_audience_pct", label: "Female audience %", numeric: true },
-  { id: "social_handle", label: "Social handle" },
   { id: "gender", label: "Gender" },
   { id: "language", label: "Language" },
   { id: "niche", label: "Niche" },
@@ -119,9 +123,18 @@ const validateFormula = (formula) => {
   return expr() && index === tokens.length;
 };
 
+// Tokens of a valid formula (null when invalid), worked out once per formula text: the table
+// calculates the same few formulas for every row and every sort.
+const parsedFormulas = new Map();
+function parsedFormula(formula) {
+  const text = String(formula || "");
+  if (!parsedFormulas.has(text)) parsedFormulas.set(text, validateFormula(text) ? tokenizeFormula(text) : null);
+  return parsedFormulas.get(text);
+}
+
 const calculateFormula = (c, formula) => {
-  const tokens = tokenizeFormula(String(formula || ""));
-  if (!tokens || !validateFormula(formula)) return null;
+  const tokens = parsedFormula(formula);
+  if (!tokens) return null;
   let index = 0;
   function factor() {
     const t = tokens[index++];
@@ -240,16 +253,19 @@ const currentApproval = (c) => c?.approval_status || "";
 /* ------------------------------------------------------------------ *
  *  Public factory – exported so the dashboard script can read it     *
  * ------------------------------------------------------------------ */
+// Built again whenever the views or the active view change, so the active view's columns are
+// worked out once here instead of on every table cell (getMetricById runs per cell and per sort).
 function buildViewApi(views, activeViewId) {
-  const getActiveView = () => views.find((v) => v.id === activeViewId) || views[0];
-  const entries = () => getViewEntries(getActiveView());
+  const activeView = views.find((v) => v.id === activeViewId) || views[0];
+  const entries = getViewEntries(activeView);
+  const metricsById = new Map(entries.filter((x) => x.kind === "metric").map((x) => [x.id, x]));
   return {
     getViews: () => views,
-    getActiveView,
+    getActiveView: () => activeView,
     getActiveViewId: () => activeViewId,
-    getViewEntries: entries,
+    getViewEntries: () => entries,
     getViewEntriesFor: getViewEntries,
-    getMetricById: (id) => entries().find((x) => x.id === id && x.kind === "metric") || null,
+    getMetricById: (id) => metricsById.get(id) || null,
     calculateMetric: (c, metric) => formatMetric(calculateFormula(c, metric.formula), metric.name),
     fixedColumnCatalog,
     fixedColumnIds,
@@ -270,7 +286,7 @@ const styles = String.raw`
   --shadow:0 4px 18px rgba(37,33,58,.045);
 }
 /* ---- Toolbar ---- */
-.view-configuration .vc-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:12px 14px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
+.view-configuration .vc-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px;padding:9px 12px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
 .view-configuration .vc-toolbar-left{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .view-configuration .vc-toolbar-left label{font-size:11px;font-weight:650;color:#4b5563}
 .view-configuration .vc-toolbar select{font:inherit;font-size:12px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:#2b2640;min-width:180px}
@@ -360,6 +376,8 @@ const styles = String.raw`
  *  Component                                                         *
  * ------------------------------------------------------------------ */
 export default function ViewConfiguration() {
+  // The views and active view the dashboard was started with (see init below).
+  const published = useRef({ views: null, activeViewId: null });
   const [views, setViews] = useState([]);
   const [activeViewId, setActiveViewId] = useState("default");
   const [initialized, setInitialized] = useState(false);
@@ -395,6 +413,9 @@ export default function ViewConfiguration() {
       // Publish synchronously so the dashboard script has the views
       // the instant it runs (Home mounts it right after data-ready).
       window.__VIEW_CONFIGURATION__ = buildViewApi(next, preferredId);
+      // The dashboard draws with these views itself, and they are already saved: the persist and
+      // broadcast effects below skip them (no second draw, no save of what was just loaded).
+      published.current = { views: next, activeViewId: preferredId };
 
       setViews(next);
       setActiveViewId(preferredId);
@@ -413,7 +434,7 @@ export default function ViewConfiguration() {
 
   /* ---------- persist on change ---------- */
   useEffect(() => {
-    if (!initialized) return;
+    if (!initialized || views === published.current.views) return;
     // Single source of truth: persist only through the API (getViews/saveViews).
     window.__INFLUENCER_DASHBOARD_API__?.saveViews?.(views);
   }, [views, initialized]);
@@ -421,6 +442,8 @@ export default function ViewConfiguration() {
   /* ---------- broadcast active-view changes ---------- */
   useEffect(() => {
     if (!initialized) return;
+    if (views === published.current.views && activeViewId === published.current.activeViewId) return;
+    published.current = { views: null, activeViewId: null }; // from now on every change is new
     const view = views.find((v) => v.id === activeViewId) || views[0];
     window.dispatchEvent(new CustomEvent("brand-workspace:view-changed", {
       detail: { viewId: activeViewId, view },
@@ -648,12 +671,23 @@ export default function ViewConfiguration() {
   };
 
   /* ---------- export ---------- */
-  const exportCsv = () => {
+  // One Excel file, two tabs (utils/campaignExport.js): Campaigns = the columns the table shows,
+  // Posts = every post of those campaigns. Both follow the page filters.
+  const [exporting, setExporting] = useState(false);
+  const exportExcel = async () => {
     const filtered = window.__INFLUENCER_DASHBOARD_API__?.getFiltered?.() || [];
-    if (!activeView) return;
+    if (!activeView || exporting) return;
     const entries = getViewEntries(activeView);
-    const columns = [...fixedColumnIds, ...entries.map((x) => x.id)];
-    const labels = [...fixedColumnCatalog, ...baseColumnCatalog, ...entries.filter((x) => x.kind === "metric").map((m) => ({ id: m.id, label: m.label }))];
+    // The same columns, in the same order, as the table shows (homeDashboard.js renderCampaigns):
+    // Campaign ID first, then the fixed columns, then the view's own — each once.
+    const ids = [...new Set(["id", ...fixedColumnIds, ...entries.map((x) => x.id)])];
+    const labels = [{ id: "id", label: "Campaign ID" }, ...fixedColumnCatalog, ...baseColumnCatalog, ...entries.filter((x) => x.kind === "metric").map((m) => ({ id: m.id, label: m.label }))];
+    const isMetric = (id) => entries.some((x) => x.id === id && x.kind === "metric");
+    const columns = ids.map((id) => ({
+      id,
+      header: labels.find((c) => c.id === id)?.label || id,
+      numeric: numericFields.includes(id) || isMetric(id),
+    }));
 
     const rawViewValue = (id, c) => {
       if (id === "influencer_name") return c.influencer_name || "";
@@ -665,10 +699,21 @@ export default function ViewConfiguration() {
       return c[id] ?? "";
     };
 
-    const header = columns.map((id) => labels.find((c) => c.id === id)?.label || id);
     const safe = (activeView.name || "view").replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "") || "view";
-    downloadCsv(`${safe}_campaigns_${new Date().toISOString().slice(0, 10)}.csv`, header, filtered.map((c) => columns.map((id) => rawViewValue(id, c))));
-    setToast(`Exported ${filtered.length} campaign${filtered.length === 1 ? "" : "s"} from ${activeView.name}.`);
+    setExporting(true);
+    try {
+      await downloadWorkbook(`${safe}_campaigns_${new Date().toISOString().slice(0, 10)}.xlsx`, [
+        campaignsSheet(filtered, columns, rawViewValue),
+        postsSheet(filtered),
+      ]);
+      const posts = filtered.reduce((n, c) => n + (c.posts?.length ?? 0), 0);
+      setToast(`Exported ${filtered.length} campaign${filtered.length === 1 ? "" : "s"} and ${posts} post${posts === 1 ? "" : "s"} from ${activeView.name}.`);
+    } catch (error) {
+      console.error("Excel export failed", error);
+      setToast("The Excel file could not be created. Please try again.");
+    } finally {
+      setExporting(false);
+    }
   };
 
   /* ---------- render ---------- */
@@ -696,7 +741,7 @@ export default function ViewConfiguration() {
         <div className="vc-toolbar-actions">
           <button type="button" onClick={openEditView}>Edit view</button>
           <button type="button" onClick={openNewView}>New view</button>
-          <button type="button" className="vc-primary" onClick={exportCsv}>Export CSV</button>
+          <button type="button" className="vc-primary" onClick={exportExcel} disabled={exporting}>{exporting ? "Exporting…" : "Export Excel"}</button>
         </div>
       </div>
 

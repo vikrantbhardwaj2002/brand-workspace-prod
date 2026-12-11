@@ -11,6 +11,8 @@
 import { badRequest } from "../http.js";
 import { readList } from "./dateFilter.js";
 import { ORDERS_OF_CAMPAIGN, REDEEMED_ORDER } from "./campaigns.js";
+import { costPerRedeemedOrder } from "../../../shared/campaignMetrics.js";
+import { ADMIN_ROLE } from "../../../shared/workflows.js";
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -57,7 +59,7 @@ const countOrders = (condition) => `SUM(CASE WHEN o.id IS NOT NULL AND ${conditi
 export async function listCouponReport(db, query) {
   const live = dateWhere("c.live_date", readYears(query), readMonths(query));
   const where = ["c.live_date IS NOT NULL", "c.live_date <> ''", "c.coupon_code IS NOT NULL", "TRIM(c.coupon_code) <> ''", ...live.sql];
-  return plain(await db.all(`
+  return withCostPerOrder(await db.all(`
     SELECT c.id AS campaign_id, c.influencer_name, c.profile_url, c.live_date, c.video_link, c.coupon_code,
            cat.name AS category, c.region,
            IFNULL(c.influencer_fee, 0) + IFNULL(c.agency_fee, 0) + IFNULL(c.other_cost, 0) AS total_cost,
@@ -77,11 +79,25 @@ export async function listCouponReport(db, query) {
     ORDER BY c.live_date DESC, c.id DESC`, ...live.args));
 }
 
+// Adds cost_per_redeemed_order (shared/campaignMetrics.js) to report rows that carry total_cost.
+const withCostPerOrder = (rows) => plain(rows).map((row) => ({
+  ...row, cost_per_redeemed_order: costPerRedeemedOrder(row.total_cost, row.coupons_redeemed),
+}));
+
 // Section 3 — one row per coupon order that belongs to a Section 1 campaign (same coupon code,
 // ordered within the campaign's coupon period). Carries the campaign fields the shared filters use.
 // category_name = the order's own category, or the campaign's when the order has none.
 // order_category = the order's own category only (blank when none), for the City × Category matrix.
-export async function listOrdersReport(db, query) {
+// Customer mobile numbers are masked ("98xxxxx210") for everyone but admins: the page is for
+// reading results, not for calling customers. Masked here, so the full number never reaches the browser.
+export function maskMobile(value) {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  if (digits.length < 6) return "x".repeat(digits.length);
+  return `${digits.slice(0, 2)}${"x".repeat(digits.length - 5)}${digits.slice(-3)}`;
+}
+const canSeeMobile = (me) => (me?.roles ?? []).includes(ADMIN_ROLE);
+
+export async function listOrdersReport(db, query, me) {
   const live = dateWhere("c.live_date", readYears(query), readMonths(query));
   const where = ["c.live_date IS NOT NULL", "c.live_date <> ''", "c.coupon_code IS NOT NULL", "TRIM(c.coupon_code) <> ''", ...live.sql];
   return plain(await db.all(`
@@ -96,7 +112,7 @@ export async function listOrdersReport(db, query) {
     LEFT JOIN services   s   ON s.id   = c.service_id
     LEFT JOIN categories cat ON cat.id = s.category_id
     ${whereClause(where)}
-    ORDER BY o.order_date DESC, o.id DESC`, ...live.args));
+    ORDER BY o.order_date DESC, o.id DESC`, ...live.args)).map((row) => (canSeeMobile(me) ? row : { ...row, mobile: maskMobile(row.mobile) }));
 }
 
 // ── Section 4 — Coupon Insights (lifetime) ──────────────────────────────────────
@@ -104,7 +120,7 @@ export async function listOrdersReport(db, query) {
 // Orders belong to a campaign by the usual rule (ORDERS_OF_CAMPAIGN: same coupon code, ordered
 // between the Live Date and the Coupon End Date).
 //   GET /influencer-performance/coupon-trend?date_by=booking|order|live
-//   GET /influencer-performance/top-campaigns?rank_by=applied|redeemed
+//   GET /influencer-performance/top-campaigns?rank_by=applied|redeemed|cost_per_order
 //   GET /influencer-performance/issue-month?metric=applied|redeemed
 //   GET /influencer-performance/redeem-month?metric=applied|redeemed&date_by=booking|order
 // Defaults: date_by = booking, rank_by / metric = applied.
@@ -113,7 +129,6 @@ const CAMPAIGN_WITH_COUPON = ["c.live_date IS NOT NULL", "c.live_date <> ''", "c
 const CANCELLED_ORDER = "UPPER(o.order_status) LIKE '%CANCEL%'";
 // Which orders a metric counts: applied = every linked order, redeemed = completed ones.
 const METRIC_ORDER = { applied: "1 = 1", redeemed: REDEEMED_ORDER };
-const OTHER_METRIC = { applied: "redeemed", redeemed: "applied" };
 // The date an order is placed in a month by.
 const ORDER_DATE_COLUMN = { booking: "o.booking_date", order: "o.order_date", live: "c.live_date" };
 
@@ -201,16 +216,24 @@ export async function couponTrend(db, query) {
   };
 }
 
-// 2. Top campaigns: dense rank by the chosen metric, every campaign ranked 1–5 (ties can make more
-// than 5 rows). Campaigns with 0 of the metric are left out. Within a rank: the other metric
-// (highest first), then Campaign ID.
+// 2. Top campaigns: dense rank by the chosen measure, every campaign ranked 1–5 (ties can make more
+// than 5 rows).
+//   applied / redeemed  — most coupons first; campaigns with 0 of it are left out.
+//   cost_per_order      — cheapest redeemed order first (total cost ÷ redeemed, as
+//                         shared/campaignMetrics.js); only campaigns with a cost and 1+ redeemed.
+// Within a rank: `then`, then Campaign ID.
+const RANKINGS = {
+  applied:        { value: "coupons_applied",          order: "DESC", keep: "coupons_applied > 0",                     then: "coupons_redeemed DESC" },
+  redeemed:       { value: "coupons_redeemed",         order: "DESC", keep: "coupons_redeemed > 0",                    then: "coupons_applied DESC" },
+  cost_per_order: { value: "cost_per_redeemed_order",  order: "ASC",  keep: "coupons_redeemed > 0 AND total_cost > 0", then: "coupons_redeemed DESC" },
+};
 export async function topCampaigns(db, query) {
-  const rankBy = readMetric(query, "rank_by");
-  const metric = `coupons_${rankBy}`;
-  const other = `coupons_${OTHER_METRIC[rankBy]}`;
+  const rankBy = readChoice(query.get("rank_by"), Object.keys(RANKINGS), "applied", "rank_by");
+  const ranking = RANKINGS[rankBy];
   const rows = await db.all(`
     WITH per_campaign AS (
       SELECT c.id AS campaign_id, c.influencer_name, c.profile_url, c.live_date, c.video_link,
+             IFNULL(c.influencer_fee, 0) + IFNULL(c.agency_fee, 0) + IFNULL(c.other_cost, 0) AS total_cost,
              COUNT(o.id) AS coupons_applied,
              ${countOrders(REDEEMED_ORDER)} AS coupons_redeemed,
              ${countOrders(CANCELLED_ORDER)} AS cancelled_orders
@@ -219,12 +242,16 @@ export async function topCampaigns(db, query) {
       ${whereClause(CAMPAIGN_WITH_COUPON)}
       GROUP BY c.id
     ),
+    measured AS (
+      SELECT *, CASE WHEN coupons_redeemed > 0 THEN ROUND(total_cost * 1.0 / coupons_redeemed, 2) END AS cost_per_redeemed_order
+      FROM per_campaign
+    ),
     ranked AS (
-      SELECT *, DENSE_RANK() OVER (ORDER BY ${metric} DESC) AS campaign_rank
-      FROM per_campaign WHERE ${metric} > 0
+      SELECT *, DENSE_RANK() OVER (ORDER BY ${ranking.value} ${ranking.order}) AS campaign_rank
+      FROM measured WHERE ${ranking.keep}
     )
     SELECT * FROM ranked WHERE campaign_rank <= 5
-    ORDER BY campaign_rank, ${other} DESC, campaign_id`);
+    ORDER BY campaign_rank, ${ranking.then}, campaign_id`);
   return { rank_by: rankBy, campaigns: plain(rows) };
 }
 

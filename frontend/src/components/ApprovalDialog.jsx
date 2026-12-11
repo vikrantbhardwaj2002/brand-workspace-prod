@@ -123,11 +123,11 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
               <table className="w-full min-w-[600px] border-collapse text-left text-[10.5px]">
                 <thead>
                   <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-wide text-slate-500">
-                    <SortableTh sortKey="user" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">User</SortableTh>
-                    <SortableTh sortKey="comment" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">Comment</SortableTh>
-                    <SortableTh sortKey="status" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">Approval status</SortableTh>
-                    <SortableTh sortKey="sent_to" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">Sent to</SortableTh>
-                    <SortableTh sortKey="created_at" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2.5">Created at</SortableTh>
+                    <SortableTh sortKey="user" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2">User</SortableTh>
+                    <SortableTh sortKey="comment" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2">Comment</SortableTh>
+                    <SortableTh sortKey="status" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2">Approval status</SortableTh>
+                    <SortableTh sortKey="sent_to" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2">Sent to</SortableTh>
+                    <SortableTh sortKey="created_at" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2">Created at</SortableTh>
                   </tr>
                 </thead>
                 <tbody>
@@ -135,13 +135,13 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
                     <tr><td colSpan={5} className="px-3 py-4 text-center text-slate-400">No activity yet.</td></tr>
                   ) : historySort.sortedRows.map((h, i) => (
                     <tr key={i} className="border-t border-slate-100 align-top text-slate-600">
-                      <td className="px-3 py-2.5">{h.user || "—"}</td>
-                      <td className="max-w-[220px] whitespace-normal px-3 py-2.5">{h.comment || "—"}</td>
-                      <td className="px-3 py-2.5">
+                      <td className="px-3 py-2">{h.user || "—"}</td>
+                      <td className="max-w-[220px] whitespace-normal px-3 py-2">{h.comment || "—"}</td>
+                      <td className="px-3 py-2">
                         <span className={`inline-block whitespace-nowrap rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${badgeClass(h.status)}`}>{h.status || "—"}</span>
                       </td>
-                      <td className="px-3 py-2.5">{h.sent_to || "—"}</td>
-                      <td className="px-3 py-2.5">{timestampLabel(h.created_at)}</td>
+                      <td className="px-3 py-2">{h.sent_to || "—"}</td>
+                      <td className="px-3 py-2">{timestampLabel(h.created_at)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -162,11 +162,11 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="flex flex-col gap-1.5">
                     <span className="text-[10px] font-bold text-slate-600">User</span>
-                    <input readOnly value={user?.name || "User"} className="h-[38px] rounded-lg border border-slate-200 bg-slate-50 px-3 text-[11px] text-slate-500" />
+                    <input readOnly value={user?.name || "User"} className="h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-3 text-[11px] text-slate-500" />
                   </label>
                   <label className="flex flex-col gap-1.5">
                     <span className="text-[10px] font-bold text-slate-600">Approval status</span>
-                    <select value={status} onChange={(e) => { setStatus(e.target.value); setError(""); }} className="h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10">
+                    <select value={status} onChange={(e) => { setStatus(e.target.value); setError(""); }} className="h-[34px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10">
                       {!firstOption && <option value="">Choose a status</option>}
                       {options.map((o) => <option key={o} value={o}>{o}</option>)}
                     </select>
@@ -189,9 +189,9 @@ export default function ApprovalDialog({ campaign, user, workflowKey = WORKFLOW_
               </>
             )}
             <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-4">
-              <button type="button" className="h-[36px] rounded-lg border border-slate-200 bg-white px-4 text-[10px] font-bold text-slate-600 hover:bg-slate-50" onClick={onClose}>Done</button>
+              <button type="button" className="h-[32px] rounded-lg border border-slate-200 bg-white px-4 text-[10px] font-bold text-slate-600 hover:bg-slate-50" onClick={onClose}>Done</button>
               {options.length > 0 && (
-                <button type="submit" className="h-[36px] rounded-lg border border-brand-600 bg-brand-600 px-4 text-[10px] font-bold text-white hover:brightness-95">{saving ? "Saving…" : "Add activity"}</button>
+                <button type="submit" className="h-[32px] rounded-lg border border-brand-600 bg-brand-600 px-4 text-[10px] font-bold text-white hover:brightness-95">{saving ? "Saving…" : "Add activity"}</button>
               )}
             </div>
            </fieldset>

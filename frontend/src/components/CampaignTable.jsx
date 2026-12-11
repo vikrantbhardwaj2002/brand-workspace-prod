@@ -30,12 +30,12 @@ button:focus-visible,a:focus-visible{outline:3px solid rgba(71,85,105,.2);outlin
 .campaignTable-component .result-count{font-size:11px;color:#6b7280}
 .campaignTable-component .table-wrap{overflow:auto;max-height:570px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y}
 .campaignTable-component .data-table{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;font-size:10.5px}
-.campaignTable-component .data-table th{position:sticky;top:0;background:#efebfa;color:#374151;font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;text-align:left;padding:10px 12px;white-space:normal;vertical-align:middle;z-index:2;border-top:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb}
+.campaignTable-component .data-table th{position:sticky;top:0;background:#efebfa;color:#374151;font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;text-align:left;padding:8px 11px;white-space:normal;vertical-align:middle;z-index:2;border-top:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb}
 .campaignTable-component .data-table th .th-sort{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;border-radius:0;background:none;color:inherit;font:inherit;text-transform:inherit;letter-spacing:inherit;text-align:inherit;cursor:pointer}
 .campaignTable-component .data-table th .th-sort:hover,.campaignTable-component .data-table th .th-sort.active{color:#5f3dc4}
 .campaignTable-component .data-table th .th-arrow{font-size:8px;flex-shrink:0}
 .campaignTable-component .data-table th .th-label{display:inline-block;white-space:normal;overflow-wrap:normal;word-break:normal;hyphens:none;min-width:56px;max-width:120px;line-height:1.35}
-.campaignTable-component .data-table td{padding:12px;border-bottom:1px solid #f1eff7;white-space:nowrap;color:#374151;font-variant-numeric:tabular-nums;background:#fff}
+.campaignTable-component .data-table td{padding:9px 11px;border-bottom:1px solid #f1eff7;white-space:nowrap;color:#374151;font-variant-numeric:tabular-nums;background:#fff}
 .campaignTable-component .data-table tbody tr:hover td{background:#f9fafb}
 
 /* Keep ID and Influencer Name fixed while scrolling */
@@ -77,6 +77,21 @@ button:focus-visible,a:focus-visible{outline:3px solid rgba(71,85,105,.2);outlin
 .campaignTable-component .person-link{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;padding:0;border:0;border-radius:0;background:none;color:#1f2937;text-align:left;font-size:11px;font-weight:700;line-height:1.3;text-decoration:none;cursor:pointer}
 .campaignTable-component .person-link:hover{color:#111827;text-decoration:underline}
 .campaignTable-component .handle{font-size:10px;color:#6b7280;margin-top:4px}
+.campaignTable-component .posts-toggle{display:inline-block;max-width:100%;margin-top:5px;padding:2px 7px;border:1px solid #e5defa;border-radius:999px;background:#f6f3ff;color:#5f3dc4;font-size:9.5px;font-weight:700;line-height:1.4;cursor:pointer;white-space:normal;text-align:left}
+.campaignTable-component .posts-toggle:hover{background:#ede7ff}
+.campaignTable-component .posts-toggle.has-overdue{border-color:#fecaca;background:#fef2f2;color:#b91c1c}
+.campaignTable-component .posts-toggle.has-overdue:hover{background:#fee2e2}
+.campaignTable-component .panel-actions{display:flex;align-items:center;gap:10px}
+.campaignTable-component .expand-all-btn{height:28px;padding:0 12px;border:1px solid #e5defa;border-radius:8px;background:#f6f3ff;color:#5f3dc4;font-size:10px;font-weight:700;cursor:pointer}
+.campaignTable-component .expand-all-btn:hover{background:#ede7ff}
+.campaignTable-component .expand-all-btn[hidden]{display:none}
+.campaignTable-component .data-table tr.posts-row td{position:static;left:auto;z-index:auto;width:auto;min-width:0;max-width:none;overflow:visible;box-shadow:none;text-align:left;padding:0 12px 12px;background:#faf9fe;white-space:normal}
+.campaignTable-component .data-table tbody tr.posts-row:hover td{background:#faf9fe}
+.campaignTable-component .posts-panel{position:sticky;left:12px;display:inline-block;max-width:calc(100vw - 120px);padding:10px 12px;border:1px solid #e5defa;border-radius:10px;background:#fff}
+.campaignTable-component .posts-table{border-collapse:collapse;font-size:10.5px}
+.campaignTable-component .data-table .posts-table th:nth-child(n),.campaignTable-component .data-table .posts-table td:nth-child(n){width:auto;min-width:0;max-width:none;overflow:visible;box-shadow:none;text-align:left}
+.campaignTable-component .data-table .posts-table th:nth-child(n){position:static;z-index:auto;padding:5px 10px;border:0;border-bottom:1px solid #eee9fb;background:none;color:#6b7280;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;text-align:left}
+.campaignTable-component .data-table .posts-table td:nth-child(n){position:static;z-index:auto;left:auto;padding:6px 10px;border-bottom:1px solid #f4f2fa;background:none;white-space:nowrap}
 .campaignTable-component .date-link{color:#374151;text-decoration:none;font-weight:650}
 .campaignTable-component .date-link:hover{text-decoration:underline}
 .campaignTable-component .tag,
@@ -130,9 +145,12 @@ button:focus-visible,a:focus-visible{outline:3px solid rgba(71,85,105,.2);outlin
 .campaignTable-component .data-table td:nth-child(2),
 .campaignTable-component .id-edit-trigger,
 .campaignTable-component .person-link,
-.campaignTable-component .handle {
+.campaignTable-component .data-table td:nth-child(2) .handle {
   text-align: left;
 }
+/* A second line in a cell (e.g. the service under its category) follows its cell's alignment */
+.campaignTable-component .data-table td .handle { text-align: inherit; }
+.campaignTable-component .data-table td:nth-child(2) .handle { text-align: left; }
 
 @media(max-width:760px){
   .campaignTable-component .panel-head{padding:15px 14px 12px}
@@ -174,9 +192,15 @@ export default function CampaignTable() {
             <div>
               <h3>Influencer campaign details</h3>
             </div>
-            <span className="result-count" id="tableCount">
-              Showing campaigns
-            </span>
+            <div className="panel-actions">
+              {/* Home.jsx's script shows it when a filtered campaign has 2+ posts, and sets its text. */}
+              <button type="button" className="expand-all-btn" id="postsExpandAll" hidden aria-pressed="false">
+                Expand all posts
+              </button>
+              <span className="result-count" id="tableCount">
+                Showing campaigns
+              </span>
+            </div>
           </div>
 
           <div

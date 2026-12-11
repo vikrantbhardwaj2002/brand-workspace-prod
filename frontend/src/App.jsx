@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Header from "./components/Header";
 import Sidebar from "./components/Sidebar";
 import Footer from "./components/Footer";
@@ -44,6 +44,12 @@ function normalisePath(path) {
   return LEGACY_PATHS[clean] || clean;
 }
 
+// The page a sign-in redirect leads to: perf-team-only users have one page, but keep its filters.
+function afterSignIn(target, perfOnly) {
+  if (!perfOnly) return target;
+  return normalisePath(target) === PERF_ONLY_HOME ? target : PERF_ONLY_HOME;
+}
+
 function readCollapsedPreference() {
   try {
     return window.localStorage.getItem("brand-workspace-sidebar-collapsed") === "1";
@@ -68,6 +74,25 @@ export default function App() {
     setPathname(PERF_ONLY_HOME);
   }, [blockedForPerf]);
 
+  // Signed in but on /login: go where they were headed (or home). In an effect, not during render,
+  // because it changes the browser history; the ref keeps it to one redirect per visit.
+  const signedInOnLogin = pathname === "/login" && isAuthenticated;
+  const leavingLogin = useRef(false);
+  useEffect(() => {
+    if (!signedInOnLogin) { leavingLogin.current = false; return; }
+    if (leavingLogin.current) return;
+    leavingLogin.current = true;
+    let redirect = "/";
+    try {
+      redirect = window.sessionStorage.getItem("brand-workspace-redirect") || "/";
+      window.sessionStorage.removeItem("brand-workspace-redirect");
+    } catch {
+      redirect = "/";
+    }
+    navigate(afterSignIn(redirect, perfOnly));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signedInOnLogin]);
+
   useEffect(() => {
     const handlePopState = () => {
       setPathname(normalisePath(window.location.pathname));
@@ -87,9 +112,11 @@ export default function App() {
 
   function navigate(path) {
     const next = normalisePath(path);
+    // A "?…" part (filters in the link) is kept in the URL; routes match on the path only.
+    const query = String(path || "").includes("?") ? String(path).slice(String(path).indexOf("?")) : "";
     if (next !== pathname) {
       // Write the real URL with the deploy base prefix ("" in dev).
-      window.history.pushState({}, "", BASE + next);
+      window.history.pushState({}, "", BASE + next + query);
       setPathname(next);
     }
     setMobileOpen(false);
@@ -98,19 +125,9 @@ export default function App() {
 
   // Public route: the login page renders on its own, without the app shell.
   if (pathname === "/login") {
-    // Already signed in? Send them to where they were headed (or home).
-    if (isAuthenticated) {
-      let redirect = "/";
-      try {
-        redirect = window.sessionStorage.getItem("brand-workspace-redirect") || "/";
-        window.sessionStorage.removeItem("brand-workspace-redirect");
-      } catch {
-        redirect = "/";
-      }
-      navigate(perfOnly ? PERF_ONLY_HOME : redirect);
-      return null;
-    }
-    return <Login onNavigate={navigate} redirectTo="/" />;
+    // Already signed in: the effect above sends them on.
+    if (isAuthenticated) return null;
+    return <Login onNavigate={navigate} redirectTo="/" afterSignIn={afterSignIn} />;
   }
 
   // Render nothing for the moment before the redirect above runs, so other pages never load.

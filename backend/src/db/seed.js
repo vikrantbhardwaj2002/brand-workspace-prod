@@ -16,6 +16,7 @@ import {
   couponOrders as seedCouponOrders,
 } from "./sampleData.js";
 import { storedPassword } from "../passwords.js";
+import { SYNC_CAMPAIGN_FROM_POSTS } from "../services/posts.js";
 
 const SEED_TIME = "2026-01-01T09:00:00+05:30";
 const DEMO_PASSWORD = "demo123";
@@ -101,14 +102,14 @@ export function seed(db) {
   // ── Campaigns and their histories ──────────────────────────
   const insertCampaign = db.prepare(`INSERT INTO influencer_campaigns (
       id, coupon_code, service_id, agency_id, poc_user_id,
-      influencer_name, platform, profile_url, social_handle, follower_count, mobile, gender, language, city, region, niche,
+      influencer_name, platform, profile_url, follower_count, mobile, gender, language, city, region, niche,
       influencer_tier, male_audience_pct, female_audience_pct,
-      date, live_date, coupon_end_date, content_type, cohort, video_link, ad_code, ad_rights_days,
+      date, live_date, coupon_end_date, content_type, cohort, video_link, ad_rights_days,
       comment_added, influencer_fee, agency_fee, other_cost,
       views, likes, comments, shares, reposts, saves,
       approval_status,
       created_at, created_by, modified_at, modified_by)
-    VALUES (${Array(42).fill("?").join(", ")})`);
+    VALUES (${Array(40).fill("?").join(", ")})`);
   const insertHistory = {
     approval_history: db.prepare(`INSERT INTO approval_history (campaign_id, status, sent_to, remarks, created_at, created_by, modified_at, modified_by)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -141,16 +142,25 @@ export function seed(db) {
     return adsName;
   };
   const adsNames = new Map(); // campaign id → ads name of its Ad Video 1 (used by the Meta Ads rows)
+  // Posts (migrations/0012): Post 1 = the campaign's own platform / profile / live date / numbers,
+  // then its extra posts (sampleScenarios.js, EXTRA_POSTS). The campaign's summary columns are
+  // recalculated from them at the end, as the server does after every post change.
+  const insertPost = db.prepare(`INSERT INTO campaign_posts (campaign_id, post_no, platform, post_type, profile_url, follower_count,
+      live_date, due_date, video_link, views, likes, comments, shares, reposts, saves, comment_added, created_at, created_by, modified_at, modified_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const addPost = (c, no, p) => insertPost.run(c.id, no, p.platform ?? "", p.post_type ?? "", p.profile_url ?? "", orNull(p.follower_count),
+    orNull(p.live_date), orNull(p.due_date), p.video_link ?? "", orNull(p.views), orNull(p.likes), orNull(p.comments), orNull(p.shares), orNull(p.reposts), orNull(p.saves),
+    yesNo(p.comment_added), ...audit(uid(c.created_by), c.created_at ?? SEED_TIME));
 
   for (const c of seedCampaigns) {
     insertCampaign.run(
       c.id, orNull(c.coupon_code), serviceId(c.category, c.services), agencyId(c.agency_source), c.poc ? uid(c.poc) : null,
-      c.influencer_name, c.platform ?? "", c.profile_url ?? "", c.social_handle ?? "", orNull(c.follower_count), c.mobile ?? "",
+      c.influencer_name, c.platform ?? "", c.profile_url ?? "", orNull(c.follower_count), c.mobile ?? "",
       c.gender ?? "", c.language ?? "", c.city ?? "", c.region ?? "", c.niche ?? "",
       c.influencer_tier ?? "", orNull(c.male_audience_pct), orNull(c.female_audience_pct),
       // Coupon End Date: the record's own (null = open), else 30 days after going live.
       c.date ?? "", orNull(c.live_date), "coupon_end_date" in c ? c.coupon_end_date ?? null : addDays(c.live_date, 30), c.content_type ?? "", c.cohort ?? "",
-      c.video_link ?? "", c.ad_code ?? "", orNull(c.ad_rights_days),
+      c.video_link ?? "", orNull(c.ad_rights_days),
       yesNo(c.comment_added), orNull(c.influencer_fee), orNull(c.agency_fee), orNull(c.other_cost),
       orNull(c.views), orNull(c.likes), orNull(c.comments), orNull(c.shares), orNull(c.reposts), orNull(c.saves),
       c.approval_status || "Pending",
@@ -161,11 +171,15 @@ export function seed(db) {
     }
     if (c.editor_assigned_to || (c.editor_status && c.editor_status !== "Pending")) adsNames.set(c.id, addVideo(c, 1, c));
     (c.extra_ad_videos ?? []).forEach((v) => addVideo(c, v.video_no, v)); // sampleScenarios.js, EXTRA_AD_VIDEOS
+    addPost(c, 1, c);
+    (c.extra_posts ?? []).forEach((p, i) => addPost(c, i + 2, p));
     // "Send to" on the campaign = the person on its latest "Sent for approval" step (as addCampaignActivity does)
     const lastSentTo = (history) => (history ?? []).filter((e) => e.sent_to).at(-1)?.sent_to;
     const approvalTo = lastSentTo(c.approval_history);
     if (approvalTo) setSentTo.run(uid(approvalTo), c.id);
   }
+
+  db.exec(`${SYNC_CAMPAIGN_FROM_POSTS} WHERE id IN (SELECT campaign_id FROM campaign_posts)`);
 
   // ── Orders placed with influencer coupon codes: one row per order ──
   const insertOrder = db.prepare(`INSERT INTO orders (coupon_code, order_id, customer_name, user_id, mobile, order_date, booking_date, order_status,

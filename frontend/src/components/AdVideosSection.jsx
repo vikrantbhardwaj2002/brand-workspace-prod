@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { addAdVideoActivity, createAdVideo, getAdVideos, getUsersWithRoles, updateAdVideo } from "../utils/api";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { addAdVideoActivity, createAdVideo, getAdVideos, getUsersWithRoles, updateAdVideo, updateAdVideoAds } from "../utils/api";
 import { EDITOR_STATUS, STATUS_DIALOG_CONFIG, adVideoCounts, canManageAdVideos, isApproved, lockedLabel } from "../utils/workflows";
 import { toastError, toastSuccess } from "../utils/toast";
 import EditorStatusActivityDialog, { displayDate, statusBadgeClass } from "./EditorStatusActivityDialog";
@@ -25,7 +25,7 @@ const styles = `
 .av-actions{display:flex;gap:6px}
 .av-small{min-height:30px!important;padding:0 12px!important;font-size:10px!important;white-space:nowrap}
 .av-input{height:34px}
-.av-empty{margin:0;padding:22px 15px;color:#8a849c;font-size:11px;text-align:center}
+.av-table td.av-empty{padding:22px 15px;color:#8a849c;font-size:11px;text-align:center}
 @media(max-width:920px){
 .av-table,.av-table tbody,.av-table tr,.av-table td{display:block}
 .av-table thead{display:none}
@@ -35,7 +35,8 @@ const styles = `
 .av-table td::before{content:attr(data-label);flex:0 0 72px;color:#6e6880;font-size:10px;font-weight:650;text-align:left}
 .av-table td:empty{display:none}
 .av-table td.av-name{font-size:12px}
-.av-table td.av-name::before,.av-table td.av-act::before{display:none}
+.av-table td.av-name::before,.av-table td.av-act::before,.av-table td.av-empty::before{display:none}
+.av-table td.av-empty{justify-content:center;text-align:center}
 .av-table td.av-act .av-actions{width:100%}
 .av-table td.av-act .av-actions button{flex:1}
 .av-badge{padding:6px 10px}
@@ -94,10 +95,26 @@ export default function AdVideosSection({ campaign, user, onChanged, onBusy, onD
     }
   }
 
+  // Set when a status step is saved in the open dialog: closing it then reloads the list (a step can
+  // change more than the row it was saved on). Closing without saving needs no reload.
+  const savedInDialog = useRef(false);
   async function addActivity(activity) {
     const saved = await addAdVideoActivity(dialog.id, dialog.type, activity);
     setVideos((list) => list.map((v) => (v.id === saved.id ? saved : v)));
+    savedInDialog.current = true;
     onChanged?.();
+  }
+  // Ads Name / Ads Code (perf dialog): saved on their own, the perf status stays the same.
+  async function saveAds(ads) {
+    const saved = await updateAdVideoAds(dialog.id, ads);
+    setVideos((list) => list.map((v) => (v.id === saved.id ? saved : v)));
+    savedInDialog.current = true;
+    onChanged?.();
+  }
+  function closeStatusDialog() {
+    openDialog(null);
+    if (savedInDialog.current) reload().catch(() => {});
+    savedInDialog.current = false;
   }
 
   const button = (label, onClick, primary = false, disabled = false) => (
@@ -157,61 +174,63 @@ export default function AdVideosSection({ campaign, user, onChanged, onBusy, onD
           </span>
         )}
       </div>
-      {videos.length === 0 && draft?.id !== NEW ? (
-        <p className="av-empty">
-          No ad videos added.{canManage && !approved ? " They can be added after the campaign is approved." : ""}
-        </p>
-      ) : (
-        <table className="av-table">
-          <colgroup>{["10%", "21%", "14%", "12%", "17%", "16%", "10%"].map((width, i) => <col key={i} style={{ width }} />)}</colgroup>
-          <thead>
-            <tr>{["Ad Video", "Note", "Editor", "Assigned", "Editing", "Perf", ""].map((h, i) => <th key={i}>{h}</th>)}</tr>
-          </thead>
-          <tbody>
-            {videos.map((v) => {
-              const locked = lockedLabel(v, "perf");
-              const finished = v.editor_status === EDITOR_STATUS.CLOSED || v.editor_status === EDITOR_STATUS.DROPPED;
-              return (
-                <tr key={v.id}>
-                  <td className="av-name">Ad Video {v.video_no}</td>
-                  {draft?.id === v.id ? draftCells(v) : (
-                    <>
-                      <td data-label="Note">{v.note || "—"}</td>
-                      <td data-label="Editor" className={v.editor_assigned_to ? undefined : "av-muted"}>{v.editor_assigned_to || "Unassigned"}</td>
-                      <td data-label="Assigned">{displayDate(v.editor_assigned_date)}</td>
-                      <td data-label="Editing">{badge(v, "editor", v.editor_status)}</td>
-                      <td data-label="Perf">{locked ? <span className="av-muted av-nowrap">{locked}</span> : badge(v, "perf", v.perf_team_status)}</td>
-                      <td className="av-act">
-                        {canManage && approved && !finished ? (
-                          <div className="av-actions">
-                            {button("Edit", () => setDraftRow({
-                              id: v.id, note: v.note, editor_id: v.editor_assigned_to_id ? String(v.editor_assigned_to_id) : "",
-                            }), false, Boolean(draft))}
-                          </div>
-                        ) : null}
-                      </td>
-                    </>
-                  )}
-                </tr>
-              );
-            })}
-            {draft?.id === NEW && (
-              <tr>
-                <td className="av-name">New ad video</td>
-                {draftCells(null)}
+      <table className="av-table">
+        <colgroup>{["10%", "21%", "14%", "12%", "17%", "16%", "10%"].map((width, i) => <col key={i} style={{ width }} />)}</colgroup>
+        <thead>
+          <tr>{["Ad Video", "Note", "Editor", "Assigned", "Editing", "Perf", ""].map((h, i) => <th key={i}>{h}</th>)}</tr>
+        </thead>
+        <tbody>
+          {videos.length === 0 && draft?.id !== NEW && (
+            <tr>
+              <td colSpan={7} className="av-empty">
+                No ad videos added.{canManage && !approved ? " They can be added after the campaign is approved." : ""}
+              </td>
+            </tr>
+          )}
+          {videos.map((v) => {
+            const locked = lockedLabel(v, "perf");
+            const finished = v.editor_status === EDITOR_STATUS.CLOSED || v.editor_status === EDITOR_STATUS.DROPPED;
+            return (
+              <tr key={v.id}>
+                <td className="av-name">Ad Video {v.video_no}</td>
+                {draft?.id === v.id ? draftCells(v) : (
+                  <>
+                    <td data-label="Note">{v.note || "—"}</td>
+                    <td data-label="Editor" className={v.editor_assigned_to ? undefined : "av-muted"}>{v.editor_assigned_to || "Unassigned"}</td>
+                    <td data-label="Assigned">{displayDate(v.editor_assigned_date)}</td>
+                    <td data-label="Editing">{badge(v, "editor", v.editor_status)}</td>
+                    <td data-label="Perf">{locked ? <span className="av-muted av-nowrap">{locked}</span> : badge(v, "perf", v.perf_team_status)}</td>
+                    <td className="av-act">
+                      {canManage && approved && !finished ? (
+                        <div className="av-actions">
+                          {button("Edit", () => setDraftRow({
+                            id: v.id, note: v.note, editor_id: v.editor_assigned_to_id ? String(v.editor_assigned_to_id) : "",
+                          }), false, Boolean(draft))}
+                        </div>
+                      ) : null}
+                    </td>
+                  </>
+                )}
               </tr>
-            )}
-          </tbody>
-        </table>
-      )}
+            );
+          })}
+          {draft?.id === NEW && (
+            <tr>
+              <td className="av-name">New ad video</td>
+              {draftCells(null)}
+            </tr>
+          )}
+        </tbody>
+      </table>
       {openVideo && (
         <EditorStatusActivityDialog
           campaign={openVideo}
           config={STATUS_DIALOG_CONFIG[dialog.type]}
           workflowKey={dialog.type}
           user={user}
-          onClose={() => { openDialog(null); reload().catch(() => {}); }}
+          onClose={closeStatusDialog}
           onAdd={addActivity}
+          onSaveAds={saveAds}
         />
       )}
     </section>

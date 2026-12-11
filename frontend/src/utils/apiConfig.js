@@ -1,5 +1,5 @@
 // Where the API lives. Production builds read VITE_API_BASE_URL from frontend/.env.production
-// (the Cloudflare Worker's address).
+// (/api/v1 on the site itself; functions/api/[[path]].js hands it to the API Worker).
 // Default "/api/v1": in dev, Vite forwards /api to the backend on port 4000 (see vite.config.js).
 const fromVite = typeof import.meta !== "undefined" && import.meta.env ? import.meta.env.VITE_API_BASE_URL : undefined;
 const fromNode = typeof process !== "undefined" ? process.env?.VITE_API_BASE_URL : undefined; // scripts / tests

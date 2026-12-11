@@ -1,0 +1,11 @@
+# Cloudflare Pages settings for the frontend (project ym-brand). Used by `npm run deploy`
+# (wrangler pages deploy). Settings here take the place of the Pages project's settings in the dashboard.
+name = "ym-brand"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-06-01"
+
+# The API Worker (backend/wrangler.toml), reached from functions/api/[[path]].js as env.API.
+# Calls go to it inside Cloudflare, so https://ym-brand.pages.dev/api/v1/... is the API.
+[[services]]
+binding = "API"
+service = "brand-workspace-api"

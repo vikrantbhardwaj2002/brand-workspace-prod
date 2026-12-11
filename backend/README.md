@@ -269,7 +269,7 @@ backend/
   src/server.js            Node entry: http server + SQLite file (local dev, tests)
   src/routes.js            every endpoint → service function
   src/http.js              tiny router, JSON helpers, error type
-  src/auth.js              JWT (HS256, Web Crypto), requireUser
+  src/auth.js              JWT (HS256, Web Crypto), tokenClaims + loadUser (sign-in check)
   src/passwords.js         base64 password storage
   src/base64.js            base64 / base64url without Buffer
   src/config.js            settings (from process.env or the Worker's env)

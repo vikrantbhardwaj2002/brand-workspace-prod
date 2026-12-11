@@ -320,6 +320,47 @@ function campaignOrders(def) {
 // ── Ad videos ───────────────────────────────────────────────────────────────
 // Ad Video 1 of a campaign comes from its DEFS `editor` / `perf` (no editor = no Ad Video 1). These are
 // added on top, in order. start = the day the lead added it; status / perf as in DEFS (perf only when Closed).
+// Campaign posts beyond Post 1 (one deal, one cost, several posts). Post 1 is the campaign's own
+// platform / profile / live date / numbers above. Shows: a campaign live on two platforms, one with a
+// post still to go live, and an approved campaign whose three posts are all still to go live.
+// `due` = the agreed publish date (migrations/0013): a past one on a post that is not live = overdue.
+const EXTRA_POSTS = {
+  1009: [ // YouTube video + an Instagram reel a week later
+    { platform: "Instagram", post_type: "Reel", handle: "rohan.fitlife", followers: 380000, live: "2025-08-25", views: 210000, likes: 9800 },
+  ],
+  1018: [ // Instagram reel + story + a YouTube short
+    { platform: "Instagram", post_type: "Story", handle: "neha.hairstories", followers: 540000, live: "2026-05-05", views: 96000, likes: null },
+    { platform: "YouTube", post_type: "Short", handle: "neha.hairstories", followers: 210000, live: "2026-05-12", views: 154000, likes: 6100 },
+  ],
+  1019: [ // YouTube video live, Instagram reel live, Instagram story not live yet
+    { platform: "Instagram", post_type: "Reel", handle: "arjun.unwinds", followers: 125000, live: "2026-05-22", views: 88000, likes: 4200 },
+    { platform: "Instagram", post_type: "Story", handle: "arjun.unwinds", followers: 125000, due: "2026-05-29" },
+  ],
+  1035: [ // approved: none of the three posts is live yet
+    { platform: "Instagram", post_type: "Story", handle: "zara.glam", followers: 99000, due: "2026-06-10" },
+    { platform: "YouTube", post_type: "Short", handle: "zara.glam", followers: 41000, due: "2027-03-01" },
+  ],
+};
+const profileUrl = (platform, handle) => `https://www.${platform === "YouTube" ? "youtube" : "instagram"}.com/${platform === "YouTube" ? "@" : ""}${handle}`;
+function buildExtraPosts(def) {
+  return (EXTRA_POSTS[def.id] ?? []).map((p) => ({
+    platform: p.platform,
+    post_type: p.post_type,
+    profile_url: profileUrl(p.platform, p.handle),
+    follower_count: p.followers,
+    live_date: p.live ?? "",
+    due_date: p.due ?? "",
+    video_link: p.live ? (p.platform === "YouTube" ? `https://www.youtube.com/shorts/YM${def.id}${p.post_type}` : `https://www.instagram.com/${p.post_type === "Story" ? "stories" : "reel"}/YM${def.id}${p.post_type}/`) : "",
+    views: p.live ? p.views : null,
+    likes: p.live ? p.likes : null,
+    comments: p.live && p.likes ? Math.round(p.likes * 0.05) : null,
+    shares: p.live && p.likes ? Math.round(p.likes * 0.3) : null,
+    reposts: null,
+    saves: p.live && p.likes ? Math.round(p.likes * 0.2) : null,
+    comment_added: p.live ? "Yes" : "",
+  }));
+}
+
 const EXTRA_AD_VIDEOS = {
   // 1 live, 1 being edited, 1 without an editor
   1009: [{ note: "15 sec", editor: "Priya Mehta", status: "WIP", start: "2026-11-20" },
@@ -409,8 +450,8 @@ function buildCampaign(def) {
     influencer_name: def.name,
     platform: def.platform,
     poc: def.poc,
-    profile_url: `https://www.${def.platform === "YouTube" ? "youtube" : "instagram"}.com/${def.platform === "YouTube" ? "@" : ""}${def.handle}`,
-    social_handle: def.handle,
+    post_type: def.platform === "YouTube" ? "Long video" : "Reel", // Post 1's type
+    profile_url: profileUrl(def.platform, def.handle),
     follower_count: def.followers,
     mobile: `97${String(def.id).padStart(8, "0")}`,
     gender: def.gender ?? "Female",
@@ -430,7 +471,6 @@ function buildCampaign(def) {
     coupon_code: def.coupon ?? "",
     coupon_end_date: def.endDay, // null = open
     video_link: isLive ? `https://www.instagram.com/reel/YM${def.id}${def.handle.replace(/\W/g, "").slice(0, 6)}/` : "",
-    ad_code: isLive ? `AD-YM-${def.id}` : "",
     ads_name: perf_team_history.find((e) => e.ads_name)?.ads_name ?? "",
     ad_rights_days: [30, 60, 90][def.id % 3],
     comment_added: isLive ? (def.id % 4 === 0 ? "No" : "Yes") : "",
@@ -459,6 +499,7 @@ function buildCampaign(def) {
     editor_status_history,
     perf_team_history,
     extra_ad_videos: buildExtraVideos(def),
+    extra_posts: buildExtraPosts(def),
   };
 }
 

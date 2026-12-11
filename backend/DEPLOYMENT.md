@@ -8,11 +8,17 @@ Commands are for macOS / Linux. Each command block is run on its own, in the fol
 | Part | Where it runs | Address |
 |---|---|---|
 | Frontend (`frontend/`) | Cloudflare Pages, project `ym-brand` | `https://ym-brand.pages.dev` |
-| Backend API (`backend/`) | Cloudflare Workers | `https://brand-workspace-api.yesmadam-brand.workers.dev/api/v1` |
+| Backend API (`backend/`) | Cloudflare Workers (Smart Placement: runs near the database) | `https://ym-brand.pages.dev/api/v1`, the address the app uses: `frontend/functions/api/[[path]].js` hands it to the Worker inside Cloudflare. Direct address: `https://brand-workspace-api.yesmadam-brand.workers.dev/api/v1` |
 | Database | Cloudflare D1, database `brand-workspace` | (only the API talks to it) |
 
 All of it is on free plans. Cloudflare's free limits (100,000 API requests a day, 5 million
 database rows read and 100,000 written a day) are far above what a team of 10–50 people uses.
+Each API call through the site counts twice towards the 100,000 (the site's forwarding function and the Worker).
+
+Why the app calls the API through the site: Cloudflare answers `ym-brand.pages.dev` from a data centre near
+the user (Delhi), while the `workers.dev` address was answered from Paris. The forwarding is set in
+`frontend/wrangler.toml` (service binding `API` → Worker `brand-workspace-api`). To bypass it, put the direct
+address back in `frontend/.env.production` and deploy the frontend.
 
 Names used below (change them here if yours differ):
 - Worker: `brand-workspace-api` (in `backend/wrangler.toml`)
@@ -128,8 +134,8 @@ The frontend is published to Cloudflare Pages with the same Cloudflare login as 
    ```
 4. Open the address and sign in.
 
-Each deploy also gets its own preview address (`https://<id>.ym-brand.pages.dev`).
-Sign-in does not work there, because only the main address is in `CORS_ORIGINS`.
+Each deploy also gets its own preview address (`https://<id>.ym-brand.pages.dev`). Sign-in works there
+too, because the app calls the API at its own address (`/api/v1`).
 
 ---
 
@@ -323,6 +329,7 @@ and deploy it again (3.1).
 | `{"error":{"code":"SERVER_MISCONFIGURED"}}` | `JWT_SECRET` missing or under 32 characters | `npx wrangler secret put JWT_SECRET` |
 | Browser console: "blocked by CORS policy" | The site's address is not in `CORS_ORIGINS` | Fix `backend/wrangler.toml`, then `npm run cf:deploy` |
 | Sign-in page: "Cannot reach the server" | Wrong API address in `frontend/.env.production`, or the API is down | Check `/api/v1/health`, then deploy the frontend again (3.1) |
+| `/api/v1/...` on the site answers `SERVER_MISCONFIGURED`, or returns the web page instead of JSON | The site's `API` binding is missing (`frontend/wrangler.toml`), or `frontend/functions/` was not deployed | Deploy the frontend again from `frontend/` with `npm run deploy` (3.1) |
 | Site loads blank / files 404 | `base` in `frontend/vite.config.js` is not `"/"` | Set it back to `"/"` and deploy again (3.1) |
 | "Too many wrong passwords" | 10 wrong passwords for that email within 15 minutes | Wait 15 minutes, or set a new password (3.5) |
 | Everyone signed out at once | `JWT_SECRET` changed | Expected: sign in again |

@@ -1,3 +1,5 @@
+import { DELIVERY_LABELS, deliverySummary, postDeliveryState, todayIso } from '../utils/postDelivery.js';
+
 // Draws the Home dashboard: filters, campaign table, sorting and paging. Home.jsx loads the data, puts it
 // on window.__INFLUENCER_DASHBOARD_DATA__ and then calls this once.
 export function startHomeDashboard() {
@@ -119,9 +121,15 @@ function updateMultiSelection(type,event){
  buildMultiOptions();render();requestDateReload();
 }
 // Month / Year are filtered on the server: ask Home (React) to load that period again.
+// Ticking several months in a row sends one request, 250 ms after the last tick.
+let dateReloadTimer=0;
 function requestDateReload(){
  $('tableCount').textContent='Loading…';
- window.dispatchEvent(new CustomEvent('brand-workspace:date-filter',{detail:{years:selectedYears.slice(),months:selectedMonths.slice()}}));
+ clearTimeout(dateReloadTimer);
+ dateReloadTimer=setTimeout(()=>{
+  if(!$('campaignRows'))return; // Home was left meanwhile
+  window.dispatchEvent(new CustomEvent('brand-workspace:date-filter',{detail:{years:selectedYears.slice(),months:selectedMonths.slice()}}));
+ },250);
 }
 $('monthOptions').addEventListener('change',event=>updateMultiSelection('month',event));
 $('yearOptions').addEventListener('change',event=>updateMultiSelection('year',event));
@@ -139,13 +147,16 @@ document.querySelectorAll('.multi-select details').forEach(details=>details.addE
 buildFilterDropdowns();buildMultiOptions();
 
 function getFiltered(){
- const val=id=>$(id).value.trim().toLowerCase();
+ // The search boxes are read once per filtering, not once per campaign.
+ const search={};searchFilterIds.forEach(id=>{search[id]=$(id).value.trim().toLowerCase();});
+ const val=id=>search[id];
  return campaigns.filter(c=>{
   if(selectedFilters.category.length&&!selectedFilters.category.some(v=>String(c.category||'').toLowerCase()===String(v).toLowerCase()))return false;
   if(selectedMonths.length&&!selectedMonths.includes(Number(dateYM(c.date).month)))return false;
   if(selectedYears.length&&!selectedYears.includes(Number(dateYM(c.date).year)))return false;
   if(val('influencer')&&!String(c.influencer_name||'').toLowerCase().includes(val('influencer')))return false;
-  if(val('profile')&&!String(c.social_handle||'').toLowerCase().includes(val('profile'))&&!String(c.profile_url||'').toLowerCase().includes(val('profile')))return false;
+  // any of its posts' profiles (a campaign can be on Instagram and YouTube)
+  if(val('profile')&&![c.profile_url,...(c.posts||[]).map(p=>p.profile_url)].some(u=>String(u||'').toLowerCase().includes(val('profile'))))return false;
   for(const [id,key] of filterOptions){
    const actual=c[key];
    if(selectedFilters[id].length&&!selectedFilters[id].some(v=>String(actual||'').toLowerCase()===String(v).toLowerCase()))return false;
@@ -163,23 +174,102 @@ function approvalClass(status){const s=String(status||'').toLowerCase();const ma
 function pipelineClass(status){const s=String(status||'').toLowerCase();const map={'pending':'approval-pending','wip':'status-locked','sent for approval':'approval-sent','changes requested':'approval-changes','closed':'approval-approved','live':'status-live','rejected':'approval-rejected','dropped':'approval-dropped'};return map[s]||'';}
 function campaignSpend(c){return (Number(c.influencer_fee)||0)+(Number(c.agency_fee)||0)+(Number(c.other_cost)||0);}
 
-function influencerCell(c){
+// ---- posts: one campaign (one cost) can have several posts, e.g. Instagram reel + story + YouTube video.
+// A campaign with ONE post looks as before: name + followers (its post is the row itself).
+// With 2+ posts the name cell shows "3 posts · 2 live · 1 overdue ▾" (platforms in the tooltip); a
+// click opens the posts under the row. "Expand all posts" opens every filtered campaign's posts.
+// Delivery states (live / overdue / …) come from utils/postDelivery.js.
+const expandedPosts=new Set(); // campaign ids whose posts are open
+const hasManyPosts=c=>(c.posts||[]).length>1;
+const DELIVERY_TAG={live:'status-live',overdue:'status-rejected',due_today:'approval-pending',scheduled:'status-locked',no_due:'approval-pending'};
+// One link per distinct profile of the posts, named by platform: [{platform, url}].
+function profileLinks(c){
+ const seen=new Map();
+ (c.posts||[]).forEach(p=>{const url=String(p.profile_url||'').trim();if(url&&!seen.has(url))seen.set(url,p.platform||'Profile');});
+ return [...seen].map(([url,platform])=>({platform,url}));
+}
+function influencerCell(c,index){
  const name=escapeHtml(c.influencer_name||'Unnamed influencer');
+ const profiles=profileLinks(c);
+ // Two or more profiles (e.g. Instagram + YouTube): the name is plain text and each profile gets
+ // its own link under it, so it is clear which one opens.
+ if(profiles.length>1){
+  const links=profiles.map(p=>'<a class="date-link" href="'+escapeHtml(p.url)+'" target="_blank" rel="noopener noreferrer" title="Open '+escapeHtml(p.platform)+' profile">'+escapeHtml(p.platform)+' ↗</a>').join(' · ');
+  return '<span class="person-link">'+name+'</span><div class="handle">'+links+'</div>'+postsToggle(c,index);
+ }
  const nameMarkup=c.profile_url
   ? '<a class="person-link" href="'+escapeHtml(c.profile_url)+'" target="_blank" rel="noopener noreferrer" title="Open influencer profile">'+name+' ↗</a>'
   : '<span class="person-link">'+name+'</span>';
+ if(hasManyPosts(c))return nameMarkup+postsToggle(c,index);
  const followers=c.follower_count!==''&&c.follower_count!=null?fmtFollowers(c.follower_count)+' followers':'Followers n/a';
- return nameMarkup+'<div class="handle">@'+escapeHtml(c.social_handle||'profile not added')+' · '+escapeHtml(followers)+'</div>';
+ return nameMarkup+'<div class="handle">'+escapeHtml(followers)+'</div>';
+}
+// "3 posts · 2 live · 1 overdue ▾" (empty for a single-post campaign).
+function postsToggle(c,index){
+ if(!hasManyPosts(c))return '';
+ const d=deliverySummary(c.posts), open=expandedPosts.has(c.id);
+ const label=d.total+' posts · '+d.live+' live'+(d.overdue?' · '+d.overdue+' overdue':'');
+ const tip=(open?'Hide':'Show')+' posts: '+(c.posts_summary||d.total+' posts');
+ return '<button type="button" class="posts-toggle'+(d.overdue?' has-overdue':'')+'" data-posts="'+index+'" aria-expanded="'+open+'" title="'+escapeHtml(tip)+'">'+escapeHtml(label)+' <span aria-hidden="true">'+(open?'▴':'▾')+'</span></button>';
+}
+const POSTS_PANEL_COLUMNS=['Post','Platform','Profile','Due date','Live date','Views','Likes','Comments','Shares','Reposts','Saves','Engagement','Comment added'];
+function postsPanel(c){
+ const num=v=>v!==''&&v!=null?Number(v).toLocaleString('en-IN'):'—';
+ const link=(url,text)=>url?'<a class="date-link" href="'+escapeHtml(url)+'" target="_blank" rel="noopener noreferrer">'+text+' ↗</a>':text;
+ const today=todayIso();
+ const liveCell=p=>{
+  if(p.live_date)return link(p.video_link,dateLabel(p.live_date));
+  const state=postDeliveryState(p,today);
+  return '<span class="tag '+DELIVERY_TAG[state]+'">'+escapeHtml(DELIVERY_LABELS[state])+'</span>';
+ };
+ const rows=(c.posts||[]).map(p=>'<tr>'
+  +'<td>Post '+escapeHtml(p.post_no)+'</td>'
+  +'<td><strong>'+escapeHtml(p.platform||'Not set')+'</strong>'+(p.post_type?'<div class="handle">'+escapeHtml(p.post_type)+'</div>':'')+'</td>'
+  +'<td>'+(p.profile_url?link(p.profile_url,p.follower_count!==''&&p.follower_count!=null?escapeHtml(fmtFollowers(p.follower_count))+' followers':'Profile'):'—')+'</td>'
+  +'<td>'+dateLabel(p.due_date)+'</td>'
+  +'<td>'+liveCell(p)+'</td>'
+  +'<td>'+num(p.views)+'</td><td>'+num(p.likes)+'</td><td>'+num(p.comments)+'</td><td>'+num(p.shares)+'</td><td>'+num(p.reposts)+'</td><td>'+num(p.saves)+'</td>'
+  +'<td>'+(p.live_date?num(p.total_engagement):'—')+'</td>'
+  +'<td>'+(p.comment_added?escapeHtml(p.comment_added):'—')+'</td>'
+  +'</tr>').join('');
+ return '<div class="posts-panel"><table class="posts-table"><thead><tr>'+POSTS_PANEL_COLUMNS.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'
+  +rows+'</tbody></table></div>';
+}
+// "Expand all posts" / "Collapse all posts": every filtered campaign with 2+ posts (all pages).
+function updateExpandAllButton(rows){
+ const button=$('postsExpandAll');if(!button)return;
+ const many=rows.filter(hasManyPosts);
+ button.hidden=many.length===0;
+ const allOpen=many.length>0&&many.every(c=>expandedPosts.has(c.id));
+ button.textContent=allOpen?'Collapse all posts':'Expand all posts';
+ button.setAttribute('aria-pressed',String(allOpen));
+}
+function toggleAllPosts(){
+ const many=lastRows.filter(hasManyPosts);
+ const allOpen=many.every(c=>expandedPosts.has(c.id));
+ many.forEach(c=>allOpen?expandedPosts.delete(c.id):expandedPosts.add(c.id));
+ renderCampaigns(lastRows);
 }
 function liveDateCell(c){const label=dateLabel(c.live_date);return c.video_link?`<a class="date-link" href="${escapeHtml(c.video_link)}" target="_blank" rel="noopener noreferrer" title="Open campaign video">${label} ↗</a>`:label;}
 
+// On a campaign with 2+ posts these columns are a summary of its posts (see 0012_campaign_posts.sql),
+// so the cell says which: "earliest of 3 posts", "highest of 3 posts", "total of 3 posts".
+// Custom metrics (CPV etc.) are left alone: they are per campaign by design.
+const POSTS_NOTE={live_date:'earliest',follower_count:'highest',views:'total',total_engagement:'total',
+ likes:'total',comments:'total',shares:'total',reposts:'total',saves:'total'};
 function renderCell(id,c,index){
+ const html=cellHtml(id,c,index), kind=POSTS_NOTE[id];
+ if(!kind||!hasManyPosts(c)||html==='—')return html;
+ const n=c.posts.length;
+ return html+'<div class="handle" title="'+(kind==='total'?'Sum of':kind==='earliest'?'Earliest live date of':'Highest follower count of')+' this campaign\'s '+n+' posts">'+kind+' of '+n+' posts</div>';
+}
+function cellHtml(id,c,index){
  if(id==='id'){const idValue=c.id!==''&&c.id!=null?escapeHtml(c.id):'—';return '<button class="id-edit-trigger" type="button" data-edit="'+index+'" title="Edit campaign details">'+idValue+'</button>'; }
- if(id==='influencer_name')return influencerCell(c);
+ if(id==='influencer_name')return influencerCell(c,index);
  if(id==='live_date')return liveDateCell(c);
  if(id==='category_services')return `${escapeHtml(c.category||'—')}<div class="handle">${escapeHtml(c.services||'—')}</div>`;
  if(id==='approval_status'){const s=currentApproval(c);return `<button class="approval-trigger" type="button" data-approval="${index}"><span class="tag ${approvalClass(s)}">${escapeHtml(s||'Add status')}</span></button>`;}
- if(id==='influencer_fee'||id==='agency_fee'||id==='other_cost')return c[id]!==''&&c[id]!=null?money(c[id]):'—';
+ if(id==='influencer_fee'||id==='agency_fee'||id==='other_cost'||id==='cost_per_redeemed_order')return c[id]!==''&&c[id]!=null?money(c[id]):'—';
  if(id==='follower_count')return c[id]!==''&&c[id]!=null?escapeHtml(fmtFollowers(c[id])):'—';
  if(id==='ad_rights_days')return c[id]!==''&&c[id]!=null?escapeHtml(c[id])+' days':'—';
  if(id==='comment_added')return c[id]?`<span class="tag ${String(c[id]).toLowerCase()==='yes'?'status-live':''}">${escapeHtml(c[id])}</span>`:'—';
@@ -205,7 +295,7 @@ let currentPage=1, lastRowsKey='', lastRows=[];
 // ---- click a column name to sort: ascending ▲, again descending ▼, a third time back to the
 // filtered order. Blank values always go last. Sorting runs before paging, across every page. ----
 let sortState={key:'',dir:'asc'};
-const NUMERIC_COLUMNS=['id','follower_count','influencer_fee','agency_fee','other_cost','ad_rights_days'];
+const NUMERIC_COLUMNS=['id','follower_count','influencer_fee','agency_fee','other_cost','cost_per_redeemed_order','ad_rights_days'];
 // The value a column sorts by: what the cell shows, as a number where it is one.
 function sortValue(id,c){
  if(id==='approval_status')return currentApproval(c);
@@ -253,12 +343,16 @@ function renderCampaigns(filteredRows){
   const arrow=active?'<span class="th-arrow" aria-hidden="true">'+(sortState.dir==='asc'?'▲':'▼')+'</span>':'';
   return '<th aria-sort="'+aria+'"><button type="button" class="th-sort'+(active?' active':'')+'" data-sort="'+escapeHtml(id)+'" title="Sort by '+label+'"><span class="th-label">'+label+'</span>'+arrow+'</button></th>';
  }).join('')+'</tr>';
- $('campaignRows').innerHTML=pageRows.map(c=>{const i=campaigns.indexOf(c);return '<tr>'+visibleCols.map(id=>'<td>'+renderCell(id,c,i)+'</td>').join('')+'</tr>';}).join('');
+ $('campaignRows').innerHTML=pageRows.map(c=>{const i=campaigns.indexOf(c);
+  const row='<tr>'+visibleCols.map(id=>'<td>'+renderCell(id,c,i)+'</td>').join('')+'</tr>';
+  return expandedPosts.has(c.id)&&hasManyPosts(c)?row+'<tr class="posts-row"><td colspan="'+visibleCols.length+'">'+postsPanel(c)+'</td></tr>':row;
+ }).join('');
  $('emptyState').hidden=rows.length!==0;
  $('tableCount').textContent='Showing '+rows.length+' campaigns';
  $('footerCount').textContent=rows.length>PAGE_SIZE
   ?'Showing '+(start+1)+'–'+(start+pageRows.length)+' of '+rows.length+' campaigns ('+campaigns.length+' in total)'
   :'Showing '+rows.length+' of '+campaigns.length+' campaigns';
+ updateExpandAllButton(rows);
  $('campaignPager').hidden=rows.length<=PAGE_SIZE;
  $('pagerInfo').textContent='Page '+currentPage+' of '+totalPages;
  $('pagerPrev').disabled=currentPage<=1;
@@ -267,16 +361,19 @@ function renderCampaigns(filteredRows){
 }
 // 10 rows a page, but the table box shows the header + 5 rows; the other 5 scroll inside it.
 function fitFiveRows(){
- const wrap=$('campaignTableWrap'),rows=[...$('campaignRows').rows];
+ const wrap=$('campaignTableWrap'),rows=[...$('campaignRows').rows].filter(r=>!r.classList.contains('posts-row'));
  if(rows.length<=5){wrap.style.maxHeight='';return;}
  const head=$('campaignHead').offsetHeight;
  const body=rows.slice(0,5).reduce((sum,row)=>sum+row.offsetHeight,0);
  const scrollbar=wrap.offsetHeight-wrap.clientHeight;
  wrap.style.maxHeight=Math.ceil(head+body+scrollbar+1)+'px';
 }
-window.addEventListener('resize',fitFiveRows);
+// At most once per frame while the window is being resized.
+let fitFrame=0;
+window.addEventListener('resize',()=>{cancelAnimationFrame(fitFrame);fitFrame=requestAnimationFrame(fitFiveRows);});
 function goToPage(step){currentPage+=step;renderCampaigns(lastRows);$('campaignTableWrap').scrollTop=0;}
 $('pagerPrev').addEventListener('click',()=>goToPage(-1));
+$('postsExpandAll')?.addEventListener('click',toggleAllPosts);
 $('pagerNext').addEventListener('click',()=>goToPage(1));
 $('campaignHead').addEventListener('click',e=>{
  const button=e.target.closest('[data-sort]');if(!button)return;
@@ -285,15 +382,16 @@ $('campaignHead').addEventListener('click',e=>{
  renderCampaigns(lastRows);$('campaignTableWrap').scrollTop=0;
 });
 function render(){
+ if(!$('campaignRows'))return; // Home was left while a delayed redraw was waiting
  const rows=getFiltered();
- window.__INFLUENCER_DASHBOARD_DATA__.filteredCampaigns = rows;
- window.dispatchEvent(new CustomEvent('brand-workspace:filtered-campaigns',{detail:{rows,totalCampaigns:campaigns.length}}));
  renderCampaigns(rows);
  $('filterSummary').textContent=rows.length+' campaign'+(rows.length===1?'':'s');
  const active=filterOptions.filter(([id])=>selectedFilters[id].length).length+searchFilterIds.filter(id=>$(id).value.trim()!=='').length+(selectedMonths.length?1:0)+(selectedYears.length?1:0);
  $('activeFilters').textContent=active?active+' filter group'+(active===1?'':'s')+' applied':'Current month selected';
 }
-searchFilterIds.forEach(id=>$(id).addEventListener('input',render));
+// Typing in a search box redraws the table 150 ms after the last key, not on every key.
+let searchTimer=0;
+searchFilterIds.forEach(id=>$(id).addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(render,150);}));
 $('clearFilters').addEventListener('click',()=>{searchFilterIds.forEach(id=>$(id).value='');filterOptions.forEach(([id])=>selectedFilters[id]=[]);selectedMonths=[];selectedYears=[defaultYear];buildFilterDropdowns();buildMultiOptions();[...document.querySelectorAll('.multi-select details')].forEach(d=>d.open=false);render();requestDateReload();});
 
 function showModal(id){$(id).hidden=false;document.body.style.overflow='hidden';}
@@ -312,6 +410,7 @@ function openVideos(index){const record=campaigns[index];if(!record)return;windo
 // ---- row clicks ----
 $('campaignRows').addEventListener('click',e=>{
  const videos=e.target.closest('[data-videos]');if(videos){openVideos(Number(videos.dataset.videos));return;}
+ const posts=e.target.closest('[data-posts]');if(posts){const c=campaigns[Number(posts.dataset.posts)];if(c){expandedPosts.has(c.id)?expandedPosts.delete(c.id):expandedPosts.add(c.id);renderCampaigns(lastRows);}return;}
  const edit=e.target.closest('[data-edit]');if(edit){openEditor(Number(edit.dataset.edit));return;}
  const approval=e.target.closest('[data-approval]');if(approval){openApproval(Number(approval.dataset.approval));return;}
 });

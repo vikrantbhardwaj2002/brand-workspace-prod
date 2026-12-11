@@ -3,7 +3,7 @@ import { useAuth } from "../context/AuthContext";
 import { DEMO_LOGIN, isPerfOnly, PERF_ONLY_HOME } from "../utils/auth";
 import { BROWSER_MODE, resetLocalData } from "../utils/apiConfig";
 
-export default function Login({ onNavigate, redirectTo = "/" }) {
+export default function Login({ onNavigate, redirectTo = "/", afterSignIn }) {
   const { login } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -28,8 +28,9 @@ export default function Login({ onNavigate, redirectTo = "/" }) {
       } catch {
         // sessionStorage optional.
       }
-      // Perf-team-only users have one page.
-      onNavigate?.(isPerfOnly(signedIn) ? PERF_ONLY_HOME : target);
+      // Perf-team-only users have one page (its link filters are kept).
+      const perfOnly = isPerfOnly(signedIn);
+      onNavigate?.(afterSignIn ? afterSignIn(target, perfOnly) : perfOnly ? PERF_ONLY_HOME : target);
     } catch (err) {
       setError(err?.message || "Unable to sign in. Please try again.");
     } finally {

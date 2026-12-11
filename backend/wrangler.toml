@@ -3,6 +3,12 @@ name = "brand-workspace-api"
 main = "src/worker.js"
 compatibility_date = "2026-06-01"
 
+# Smart Placement: Cloudflare runs the Worker near its database (D1) instead of near each visitor,
+# because one request makes several database calls. Visitors still reach Cloudflare nearby, through
+# the site's /api/ (frontend/functions/api/[[path]].js). Remove these two lines to turn it off.
+[placement]
+mode = "smart"
+
 # Settings that are not secret. JWT_SECRET is set with `npx wrangler secret put JWT_SECRET`, never here.
 [vars]
 # The frontend's address on Cloudflare Pages (no path, no trailing slash). Comma separated for more than one.

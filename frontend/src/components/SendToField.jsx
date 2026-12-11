@@ -53,7 +53,7 @@ export default function SendToField({ sendTo }) {
         onChange={(e) => setValue(e.target.value)}
         required
         disabled={loading || Boolean(loadError) || choices.length === 0}
-        className="h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 disabled:bg-slate-50 disabled:text-slate-400"
+        className="h-[34px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 disabled:bg-slate-50 disabled:text-slate-400"
       >
         <option value="">
           {loading ? "Loading people…" : choices.length ? "Choose a person" : "No one has this role yet"}

@@ -3,7 +3,7 @@
 // An ad video carries the same editor_… / perf_… fields the shared rules in workflows.js read.
 import {
   EDITOR_STATUS, WORKFLOWS, isApproved, currentStage, addActivity, isWorkflowOpen, workflowsOpenedBy, canManageAdVideos,
-  nextVideoStages, adVideoCounts,
+  nextVideoStages, adVideoCounts, canEditAdsDetails, checkAdsDetails,
 } from "../../../shared/workflows.js";
 import { badRequest, conflict, forbidden, notFound } from "../http.js";
 import { nowIso } from "../db/database.js";
@@ -28,25 +28,40 @@ const SELECT_VIDEOS = `
   LEFT JOIN users est ON est.id = v.editor_approval_sent_to
   LEFT JOIN users cu  ON cu.id  = v.created_by`;
 
-// `column` is "campaign_id" or "ad_video_id"; left out = every ad video's history.
-async function loadHistories(db, column, value) {
+// Which campaigns a read covers:
+//   undefined           every campaign
+//   a campaign id       just that one
+//   { sql, args }       the campaigns matching a date filter (dateFilter.js), e.g. Home's year
+// → { sql: "AND …" or "", args } on a table whose campaign_id column is `column`.
+export function campaignScope(scope, column) {
+  if (scope === undefined) return { sql: "", args: [] };
+  if (typeof scope === "object" && scope !== null) {
+    if (!scope.sql) return { sql: "", args: [] }; // no date filter = every campaign
+    return { sql: ` AND ${column} IN (SELECT c.id FROM influencer_campaigns c WHERE 1 = 1${scope.sql})`, args: scope.args };
+  }
+  return { sql: ` AND ${column} = ?`, args: [scope] };
+}
+
+// Editor and perf history of the ad videos in `where` (an { sql, args } on h.…), read together.
+async function loadHistories(db, where) {
   const byVideo = {};
-  for (const [key, { table, extras, sentTo }] of Object.entries(HISTORY)) {
-    const rows = await db.all(`
+  const tables = Object.entries(HISTORY);
+  const results = await Promise.all(tables.map(([, { table, extras, sentTo }]) => db.all(`
       SELECT h.ad_video_id, h.status, h.remarks, h.created_at, u.name AS user_name
              ${extras.map((col) => `, h.${col}`).join("")}
              ${sentTo ? ", st.name AS sent_to_name" : ""}
       FROM ${table} h LEFT JOIN users u ON u.id = h.created_by
       ${sentTo ? "LEFT JOIN users st ON st.id = h.sent_to" : ""}
-      WHERE h.ad_video_id IS NOT NULL ${column ? `AND h.${column} = ?` : ""}
-      ORDER BY h.created_at, h.id`, ...(column ? [value] : []));
-    for (const row of rows) {
+      WHERE h.ad_video_id IS NOT NULL${where.sql}
+      ORDER BY h.created_at, h.id`, ...where.args)));
+  tables.forEach(([key, { extras, sentTo }], i) => {
+    for (const row of results[i]) {
       const entry = { user: row.user_name ?? "", comment: row.remarks, status: row.status, created_at: row.created_at };
       extras.forEach((col) => { entry[col] = row[col] ?? ""; });
       if (sentTo) entry.sent_to = row.sent_to_name ?? "";
       ((byVideo[row.ad_video_id] ??= {})[WORKFLOWS[key].historyKey] ??= []).push(entry);
     }
-  }
+  });
   return byVideo;
 }
 
@@ -69,25 +84,32 @@ const toApi = (row, histories = {}) => ({
   perf_team_status: row.perf_team_status,
   perf_team_history: histories.perf_team_history ?? [],
   ads_name: row.ads_name,
+  ads_code: row.ads_code ?? "",
   per_live_date: row.per_live_date ?? "",
   created_at: row.created_at,
   created_by: row.created_by_name ?? "",
 });
 
-// { campaign id: [its ad videos, Ad Video 1 first] } — every campaign, or just one.
-export async function adVideosByCampaign(db, campaignId) {
-  const one = campaignId !== undefined;
-  const rows = await db.all(`${SELECT_VIDEOS} ${one ? "WHERE v.campaign_id = ?" : ""} ORDER BY v.campaign_id, v.video_no`, ...(one ? [campaignId] : []));
-  const histories = one ? await loadHistories(db, "campaign_id", campaignId) : await loadHistories(db);
+// { campaign id: [its ad videos, Ad Video 1 first] } for the campaigns in `scope` (see campaignScope).
+// The videos and their histories are read together, not one after the other.
+export async function adVideosByCampaign(db, scope) {
+  const videos = campaignScope(scope, "v.campaign_id");
+  const [rows, histories] = await Promise.all([
+    db.all(`${SELECT_VIDEOS} WHERE 1 = 1${videos.sql} ORDER BY v.campaign_id, v.video_no`, ...videos.args),
+    loadHistories(db, campaignScope(scope, "h.campaign_id")),
+  ]);
   const byCampaign = {};
   for (const row of rows) (byCampaign[row.campaign_id] ??= []).push(toApi(row, histories[row.id]));
   return byCampaign;
 }
 
 async function getAdVideo(db, id) {
-  const row = await db.get(`${SELECT_VIDEOS} WHERE v.id = ?`, id);
+  const [row, histories] = await Promise.all([
+    db.get(`${SELECT_VIDEOS} WHERE v.id = ?`, id),
+    loadHistories(db, { sql: " AND h.ad_video_id = ?", args: [id] }),
+  ]);
   if (!row) throw notFound("Ad video not found.");
-  return toApi(row, (await loadHistories(db, "ad_video_id", id))[id]);
+  return toApi(row, histories[id]);
 }
 
 // What the campaign table (Home) and its CSV show about a campaign's ad videos. The names differ from the
@@ -105,6 +127,7 @@ export function adVideoSummary(videos) {
     ad_videos_live: progress(live, "live"),
     first_ad_live_date: list("per_live_date").sort()[0] ?? "", // first ad that went live
     ad_video_ads_names: list("ads_name").join(", "),
+    ad_video_ads_codes: list("ads_code").join(", "),
   };
 }
 
@@ -260,6 +283,64 @@ export async function addAdVideoActivity(db, id, input, me) {
       WHERE EXISTS (SELECT 1 FROM ad_videos WHERE ${unchanged})`, ...Object.values(history), id, from, editorId],
     [`UPDATE ad_videos SET ${assignments(cols)} WHERE ${unchanged}`, ...Object.values(cols), id, from, editorId],
     ...workflowsOpenedBy(key, to).flatMap((opened) => startWorkflowStatements(video, opened, me, now)),
+  ]);
+  if (results[1].changes === 0) throw conflict("Someone else has just changed this ad video. Reload the page and try again.");
+  return getAdVideo(db, id);
+}
+
+/* ── Ads Name / Ads Code (perf team, admin) ──────────────────────────────── */
+
+// PATCH /ad-videos/:id/ads   { ads_name, ads_code, per_live_date }   (a field left out stays as it is)
+//   0. perf team or admin, once perf has started (any perf stage, Live and Dropped included) → else 403
+//   1. name or code filled in, each at most 200 characters; per_live_date a date, required
+//      while the perf status is Live                                                          → else 400
+//   2. a name / code that another ad video already uses (case ignored)                        → 400
+//   3. in ONE batch: the new values and a perf history row that keeps the CURRENT perf status
+//      (the status never changes here), with what changed as its remark. Nothing changed → no write.
+//      It writes only while the name, code, date and status are still the ones read           → else 409
+export async function updateAdVideoAds(db, id, input, me) {
+  const video = await getAdVideo(db, id);
+  if (!canEditAdsDetails(video, me.roles)) {
+    throw forbidden(isWorkflowOpen(video, "perf") ? "Only the perf team can change the ads details." : WORKFLOWS.perf.opensWhen.message);
+  }
+  let next;
+  try {
+    next = checkAdsDetails({
+      ads_name: has(input, "ads_name") ? input.ads_name : video.ads_name,
+      ads_code: has(input, "ads_code") ? input.ads_code : video.ads_code,
+      per_live_date: has(input, "per_live_date") ? input.per_live_date : video.per_live_date,
+    }, video.perf_team_status);
+  } catch (error) {
+    throw badRequest(error.message);
+  }
+  next.per_live_date = toDate("per_live_date", next.per_live_date) ?? ""; // a real calendar date
+  const changes = [["Ads Name", "ads_name"], ["Ads Code", "ads_code"], ["Perf Live Date", "per_live_date"]]
+    .filter(([, key]) => next[key] !== video[key])
+    .map(([label, key]) => `${label}: ${video[key] || "—"} → ${next[key] || "—"}`);
+  if (!changes.length) return video;
+
+  for (const [label, key] of [["Ads Name", "ads_name"], ["Ads Code", "ads_code"]]) {
+    if (!next[key] || next[key].toLowerCase() === video[key].toLowerCase()) continue;
+    const taken = await db.get(`SELECT v.video_no, c.influencer_name FROM ad_videos v JOIN influencer_campaigns c ON c.id = v.campaign_id
+      WHERE v.${key} = ? COLLATE NOCASE AND v.id <> ?`, next[key], id);
+    if (taken) throw badRequest(`${label} "${next[key]}" is already used by ${taken.influencer_name} · Ad Video ${taken.video_no}.`);
+  }
+
+  const now = nowIso();
+  const status = video.perf_team_status;
+  const history = {
+    campaign_id: video.campaign_id, ad_video_id: id, status: currentStage(video, "perf") ?? WORKFLOWS.perf.firstStatus,
+    ads_name: next.ads_name, per_live_date: next.per_live_date || null, // the Ads Code change is in the remarks
+    remarks: `Ads details updated · ${changes.join(" · ")}`,
+    created_at: now, created_by: me.id, modified_at: now, modified_by: me.id,
+  };
+  const unchanged = "id = ? AND ads_name = ? AND ads_code = ? AND COALESCE(per_live_date, '') = ? AND perf_team_status IS ?";
+  const args = [id, video.ads_name, video.ads_code, video.per_live_date, status];
+  const results = await db.batch([
+    [`INSERT INTO perf_team_history (${columnList(history)}) SELECT ${placeholders(history)}
+      WHERE EXISTS (SELECT 1 FROM ad_videos WHERE ${unchanged})`, ...Object.values(history), ...args],
+    [`UPDATE ad_videos SET ads_name = ?, ads_code = ?, per_live_date = ?, modified_at = ?, modified_by = ? WHERE ${unchanged}`,
+      next.ads_name, next.ads_code, next.per_live_date || null, now, me.id, ...args],
   ]);
   if (results[1].changes === 0) throw conflict("Someone else has just changed this ad video. Reload the page and try again.");
   return getAdVideo(db, id);

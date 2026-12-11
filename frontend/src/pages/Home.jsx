@@ -9,7 +9,7 @@ import ViewConfiguration from "../components/ViewConfiguration";
 import { toastError } from "../utils/toast";
 import { startHomeDashboard } from "./homeDashboard";
 
-const homeStyles = ":root{--bg:#f8f7fc;--surface:#fff;--text:#25213a;--muted:#6e6880;--line:#e8e5f2;--accent:#7048e8;--accent-soft:#f3f0ff;--green:#19765c;--green-soft:#e9f4ef;--amber:#93620c;--amber-soft:#fbf3e3;--red:#ad514e;--red-soft:#f9eeed;--teal:#7048e8;--teal-soft:#f3f0ff;--violet:#6d648f;--violet-soft:#f1eff7;--shadow:0 4px 18px rgba(37,33,58,.045)}\n*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif}\n.dashboard-header{background:#fff;border-bottom:1px solid var(--line);padding:20px 3.5%}.header-inner,.dashboard-main{max-width:1540px;margin:0 auto}.brandline{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}h1{font-size:21px;line-height:1.25;margin:0;font-weight:750;letter-spacing:-.35px}.subtitle{font-size:12px;color:var(--muted);margin-top:5px}.period-pill{font-size:11px;color:#4d5f9f;background:var(--accent-soft);border:1px solid #dce4ff;border-radius:30px;padding:7px 11px}\n.dashboard-main{padding:24px 3.5% 42px}.section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:13px}.section-heading h2{font-size:15px;margin:0;font-weight:720}.section-heading p{font-size:11px;color:var(--muted);margin:5px 0 0;line-height:1.5}";
+const homeStyles = ":root{--bg:#f8f7fc;--surface:#fff;--text:#25213a;--muted:#6e6880;--line:#e8e5f2;--accent:#7048e8;--accent-soft:#f3f0ff;--green:#19765c;--green-soft:#e9f4ef;--amber:#93620c;--amber-soft:#fbf3e3;--red:#ad514e;--red-soft:#f9eeed;--teal:#7048e8;--teal-soft:#f3f0ff;--violet:#6d648f;--violet-soft:#f1eff7;--shadow:0 4px 18px rgba(37,33,58,.045)}\n*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif}\n.dashboard-header{background:#fff;border-bottom:1px solid var(--line);padding:14px 2.5%}.header-inner,.dashboard-main{max-width:1540px;margin:0 auto}.brandline{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}h1{font-size:19px;line-height:1.25;margin:0;font-weight:750;letter-spacing:-.35px}.subtitle{font-size:12px;color:var(--muted);margin-top:5px}.period-pill{font-size:11px;color:#4d5f9f;background:var(--accent-soft);border:1px solid #dce4ff;border-radius:30px;padding:7px 11px}\n.dashboard-main{padding:16px 2.5% 32px}.section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}.section-heading h2{font-size:15px;margin:0;font-weight:720}.section-heading p{font-size:11px;color:var(--muted);margin:5px 0 0;line-height:1.5}\n.home-page{position:relative}.home-content.is-loading{visibility:hidden}.home-loading{position:absolute;inset:0 0 auto 0;min-height:320px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;font-size:13px;color:var(--muted);z-index:1}.home-spinner{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:home-spin .8s linear infinite}@keyframes home-spin{to{transform:rotate(360deg)}}";
 
 export default function Home() {
   const scriptHostRef = useRef(null);
@@ -197,7 +197,14 @@ export default function Home() {
     <>
       <style>{homeStyles}</style>
       <div className="home-page min-w-0 w-full bg-slate-50">
-        {loading && <div className="home-loading">Loading campaign dashboard…</div>}
+        {loading && (
+          <div className="home-loading" role="status">
+            <div className="home-spinner" aria-hidden="true" />
+            Loading campaign dashboard…
+          </div>
+        )}
+        {/* Hidden (not removed) while loading: the dashboard script needs the real layout to size the table. */}
+        <div className={loading ? "home-content is-loading" : "home-content"} aria-busy={loading}>
         <div className="dashboard-header">
           <div className="header-inner brandline">
             <div>
@@ -213,12 +220,15 @@ export default function Home() {
 
           <CampaignTable />
 
-          <CampaignEditDialog
-            open={Boolean(editCampaign)}
-            campaign={editCampaign || {}}
-            onClose={closeEditDialog}
-            onSave={handleSaveCampaign}
-          />
+          {/* Mounted only while open: it loads the service catalog when it mounts. */}
+          {editCampaign && (
+            <CampaignEditDialog
+              open
+              campaign={editCampaign}
+              onClose={closeEditDialog}
+              onSave={handleSaveCampaign}
+            />
+          )}
           {videosCampaign && (
             <AdVideosDialog
               campaign={videosCampaign}
@@ -237,6 +247,7 @@ export default function Home() {
           )}
           <div ref={scriptHostRef} aria-hidden="true" />
         </main>
+        </div>
       </div>
     </>
   );

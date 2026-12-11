@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { getServiceCatalog } from "../utils/api";
 
-// Loads the category → service catalog from the API every time a form mounts,
-// so changes made on the backend show up without a code change.
+// Loads the category → service catalog from the API when a form mounts, so changes made on the
+// backend show up without a code change. Forms opened within a minute share one request
+// (getServiceCatalog in utils/api.js); adding a category or service loads it fresh.
 export default function useServiceCatalog() {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);

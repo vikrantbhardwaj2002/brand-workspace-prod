@@ -13,6 +13,7 @@
     "deploy": "vite build && wrangler pages deploy dist --project-name=ym-brand --branch=main"
   },
   "dependencies": {
+    "exceljs": "^4.4.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "sql.js": "^1.12.0"

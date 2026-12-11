@@ -16,7 +16,7 @@ const toOption = (option) => {
 };
 
 const DEFAULT_TRIGGER =
-  "h-[38px] w-full rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10";
+  "h-[34px] w-full rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10";
 const MENU = "fixed z-[1000] rounded-lg border border-slate-200 bg-white shadow-[0_10px_30px_rgba(37,33,58,0.12)]";
 const ROW = "flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[11px] text-slate-700 hover:bg-slate-50";
 const MENU_MIN_WIDTH = 200;
