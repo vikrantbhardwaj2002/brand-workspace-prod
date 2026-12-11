@@ -54,7 +54,7 @@ const FIELDS = [
   { id: "ad_videos_ready", label: "Ad videos ready" },
   { id: "ad_video_links", label: "Ad video links" },
   { id: "ad_videos_live", label: "Ad videos live" },
-  { id: "first_ad_live_date", label: "First ad live date" },
+  { id: "first_ad_live_date", label: "Perf Ad Live date" },
   { id: "coupon_end_date", label: "Coupon end date" },
 ];
 
