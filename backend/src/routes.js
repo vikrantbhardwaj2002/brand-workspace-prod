@@ -3,7 +3,7 @@
 import { createRouter, badRequest, created } from "./http.js";
 import { login, listUsersWithRoles } from "./services/users.js";
 import {
-  listCampaigns, getCampaign, createCampaign, updateCampaign, addCampaignActivity, listEditingGoLive,
+  listCampaigns, getCampaign, createCampaign, updateCampaign, addCampaignActivity, addPostActivity, listEditingGoLive,
   toPipelineSummaryRow, toPipelineDialogCampaign,
 } from "./services/campaigns.js";
 import { listAdVideos, createAdVideo, updateAdVideo, updateAdVideoAds, addAdVideoActivity } from "./services/adVideos.js";
@@ -32,7 +32,7 @@ const clientInfo = (request) => ({
   userAgent: request.headers.get("User-Agent"),
 });
 
-// Handlers get { db, config, params, query, body, me, request } and may be async (the router awaits them).
+// Handlers get { db, config, params, query, body, me, request, background } and may be async (the router awaits them).
 export function buildRoutes() {
   const r = createRouter();
 
@@ -47,14 +47,18 @@ export function buildRoutes() {
   r.get("/campaigns/:id", ({ db, params }) => getCampaign(db, idParam(params.id)));
   r.patch("/campaigns/:id", ({ db, params, body, me }) => updateCampaign(db, idParam(params.id), body, me));
   r.post("/campaigns/:id/activities", ({ db, params, body, me }) => addCampaignActivity(db, idParam(params.id), body, me));
+  // A post goes live (Live date + Video link), is dropped or revived; returns the whole campaign.
+  r.post("/posts/:id/activities", ({ db, params, body, me }) => addPostActivity(db, idParam(params.id), body, me));
   r.get("/services", ({ db }) => listActiveServiceCatalog(db));
 
   // AD VIDEOS (Edit Campaign dialog; their editor / perf steps are also used by Editing & Go-Live and Pipeline Summary)
   r.get("/campaigns/:id/ad-videos", ({ db, params }) => listAdVideos(db, idParam(params.id)));
-  r.post("/campaigns/:id/ad-videos", async ({ db, params, body, me }) => created(await createAdVideo(db, idParam(params.id), body, me)));
+  r.post("/campaigns/:id/ad-videos", async ({ db, params, body, me, config, background }) =>
+    created(await createAdVideo(db, idParam(params.id), body, me, { config, background }))); // a Direct video emails at once
   r.patch("/ad-videos/:id", ({ db, params, body, me }) => updateAdVideo(db, idParam(params.id), body, me));
   r.patch("/ad-videos/:id/ads", ({ db, params, body, me }) => updateAdVideoAds(db, idParam(params.id), body, me));
-  r.post("/ad-videos/:id/activities", ({ db, params, body, me }) => addAdVideoActivity(db, idParam(params.id), body, me));
+  r.post("/ad-videos/:id/activities", ({ db, params, body, me, config, background }) =>
+    addAdVideoActivity(db, idParam(params.id), body, me, { config, background })); // → "Sent for performance" also emails (adVideos.js)
 
   // EDITING & GO-LIVE (one row per ad video)
   r.get("/editing-go-live", ({ db, query, me }) => listEditingGoLive(db, query, me));

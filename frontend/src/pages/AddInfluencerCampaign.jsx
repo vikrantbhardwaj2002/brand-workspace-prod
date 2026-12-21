@@ -1,8 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
-import { createCampaign, getCurrentUser, getAgencies } from "../utils/api";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createCampaign, getCampaigns, getCurrentUser, getAgencies } from "../utils/api";
 import useServiceCatalog from "../hooks/useServiceCatalog";
 import { toastError, toastSuccess } from "../utils/toast";
 import PostsEditor, { emptyPost, postsPayload, postsProblem } from "../components/PostsEditor";
+import QuoteEditor, { quoteForForm, quotePayload, quoteProblem, quoteTotalCost } from "../components/QuoteEditor";
+import {
+  AgeDistribution, CityDistribution, GenderDistribution, audienceForForm, audiencePayload, audienceProblem,
+} from "../components/AudienceProfileEditor";
 
 function getLocalDateValue() {
   const now = new Date();
@@ -12,10 +16,10 @@ function getLocalDateValue() {
 
 const CAMPAIGN_FIELDS = [
   { key: "date", label: "Date", type: "date" },
-  { key: "poc", label: "POC", type: "readonly" },
+  { key: "poc", label: "POC", type: "text" },
   { key: "influencer_name", label: "Influencer Name", type: "text", required: true },
   { key: "region", label: "Region", type: "select", options: ["DNCR", "BHMP", "KCSGA"] },
-  { key: "city", label: "City", type: "text", maxLength: 25 },
+  { key: "influencer_city", label: "Influencer City", type: "text", maxLength: 25 },
   {
     key: "content_type",
     label: "Content Type",
@@ -25,31 +29,42 @@ const CAMPAIGN_FIELDS = [
   { key: "category", label: "Category", type: "select", options: [] },
   { key: "services", label: "Services", type: "select", options: [] },
   { key: "cohort", label: "Cohort", type: "text" },
-  { key: "influencer_fee", label: "Influencer Fee", type: "number", min: 0, step: "any" },
-  { key: "agency_fee", label: "Agency Fee", type: "number", min: 0, step: "any" },
-  { key: "other_cost", label: "Other Cost", type: "number", min: 0, step: "any" },
-  { key: "mobile", label: "Mobile", type: "tel" },
-  { key: "gender", label: "Gender", type: "select", options: ["Male", "Female", "Other"] },
-  { key: "language", label: "Language", type: "text" },
-  { key: "male_audience_pct", label: "Male Audience %", type: "number", min: 0, max: 100, step: "any" },
-  { key: "female_audience_pct", label: "Female Audience %", type: "number", min: 0, max: 100, step: "any" },
+  { key: "influencer_mobile", label: "Influencer Mobile", type: "tel" },
+  { key: "influencer_email", label: "Influencer Email", type: "email", maxLength: 254 },
+  { key: "influencer_gender", label: "Influencer Gender", type: "select", options: ["Male", "Female", "Other"] },
+  { key: "influencer_language", label: "Influencer Language", type: "text" },
+  { key: "male_audience_pct", label: "Male", type: "number" },
+  { key: "female_audience_pct", label: "Female", type: "number" },
   { key: "niche", label: "Niche", type: "text" },
   { key: "influencer_tier", label: "Influencer Tier", type: "select", options: ["Nano", "Mid", "Micro", "Macro", "Mega"] },
   { key: "agency_source", label: "Agency Source", type: "select", options: ["Direct"] },
 ];
 
 // Keep the form in a natural order and group related fields so users can complete it section by section.
-// Section 02 is Posts (PostsSection below): what the influencer delivers comes right after who they are.
-const POSTS_AFTER_SECTION = "campaign-influencer";
+// Order: Influencer Details → Quote & Audience → Content & Service → Posts.
+// Section 04 is Posts (PostsSection below), shown after the last section here.
+const POSTS_AFTER_SECTION = "content-service";
 const CAMPAIGN_SECTIONS = [
   {
     id: "campaign-influencer",
     number: "01",
     title: "Influencer Details",
-    description: "Campaign date and influencer information. Platforms and profiles are added per post below.",
+    description: "Who the influencer is. Platforms and profiles are added per post below.",
+    // POC is not a field here: it is the signed-in user, shown under the page title.
+    // Three rows: contact (name, mobile, email), profile (city, region, language, gender),
+    // deal (niche, tier, agency source, date).
     fields: [
-      "date", "poc", "region", "influencer_name", "city", "mobile", "gender", "language",
+      "influencer_name", "influencer_mobile", "influencer_email",
+      "influencer_city", "region", "influencer_language", "influencer_gender",
+      "niche", "influencer_tier", "agency_source", "date",
     ],
+  },
+  {
+    id: "cost-audience",
+    number: "02",
+    title: "Quote & Audience",
+    description: "What the influencer quotes, and who watches them.",
+    fields: [], // laid out by hand below: age and gender, then quote and top cities
   },
   {
     id: "content-service",
@@ -58,32 +73,54 @@ const CAMPAIGN_SECTIONS = [
     description: "Content format, category, service and cohort.",
     fields: ["content_type", "category", "services", "cohort"],
   },
-  {
-    id: "cost-audience",
-    number: "04",
-    title: "Cost & Audience",
-    description: "Campaign costs, audience split and influencer classification.",
-    fields: [
-      "influencer_fee", "agency_fee", "other_cost", "male_audience_pct",
-      "female_audience_pct", "niche", "influencer_tier", "agency_source",
-    ],
-  },
 ];
 
 const FIELD_BY_KEY = Object.fromEntries(CAMPAIGN_FIELDS.map((field) => [field.key, field]));
-const NUMERIC_FIELDS = new Set([
-  "influencer_fee",
-  "agency_fee",
-  "other_cost",
-  "male_audience_pct",
-  "female_audience_pct",
-]);
 
-const FIELD_CLASS = "h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 disabled:cursor-not-allowed disabled:bg-slate-50";
+// Width of each field on the 12-column grid (lg and up): the contact row has 3 equal fields (4 columns
+// each), every other row 4 equal fields (3 columns each), so the boxes line up row under row.
+// Below lg the grid has 2 columns; name, mobile and email take a full line on phones. Full class names so
+// Tailwind keeps them.
+const FIELD_SPAN = {
+  influencer_name: "col-span-2 sm:col-span-1 lg:col-span-4",
+  influencer_mobile: "col-span-2 sm:col-span-1 lg:col-span-4",
+  influencer_email: "col-span-2 sm:col-span-1 lg:col-span-4",
+};
+const DEFAULT_SPAN = "col-span-1 lg:col-span-3";
+
+const FIELD_CLASS = "h-10 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-[13px] text-slate-800 outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 disabled:cursor-not-allowed disabled:bg-slate-50";
+
+// What goes inside the box before anything is typed: a real example, not "Enter value".
+const PLACEHOLDERS = {
+  influencer_name: "e.g. Bhakti Chede",
+  influencer_mobile: "10-digit mobile",
+  influencer_email: "name@example.com",
+  influencer_city: "e.g. Pune",
+  influencer_language: "e.g. Hindi, Marathi",
+  niche: "e.g. Skincare",
+};
+const SELECT_PLACEHOLDERS = { influencer_tier: "Select tier" };
+// A block inside Quote & Audience: light tint with a hairline border and a brand-coloured top edge.
+const PANEL = "rounded-xl border border-slate-200 border-t-2 border-t-brand-200 bg-slate-50/70 p-4 sm:p-5";
+const money = (n) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+
+// Duplicate check: the same influencer already on another campaign, matched by name (capitals and
+// extra spaces ignored), mobile (last 10 digits) or email (capitals ignored).
+const DUPLICATE_KEYS = {
+  influencer_name: (v) => String(v ?? "").trim().toLowerCase().replace(/\s+/g, " "),
+  influencer_mobile: (v) => String(v ?? "").replace(/\D/g, "").slice(-10),
+  influencer_email: (v) => String(v ?? "").trim().toLowerCase(),
+};
+const MIN_DUPLICATE_LENGTH = { influencer_name: 3, influencer_mobile: 10, influencer_email: 5 };
+const shortDate = (iso) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+};
 
 // Pre-selected values for a new campaign (the user can still change them).
 const FIELD_DEFAULTS = {
-  gender: "Female",
+  influencer_gender: "Female",
+  agency_source: "Direct",
 };
 
 function createEmptyValues(userName = "") {
@@ -158,7 +195,7 @@ function SearchableSelect({
       </button>
 
       {open && !disabled && (
-        <div className="absolute z-50 mt-1.5 w-full overflow-hidden rounded-lg border border-slate-200 bg-white p-2 shadow-xl shadow-slate-900/10">
+        <div className="absolute z-[15] mt-1.5 w-full overflow-hidden rounded-lg border border-slate-200 bg-white p-2 shadow-xl shadow-slate-900/10">
           <input
             ref={searchRef}
             type="search"
@@ -190,24 +227,14 @@ function SearchableSelect({
   );
 }
 
-function CampaignField({ field, value, onChange, dynamicOptions, disabled = false, helperText = "" }) {
-  const { key, label, type, options, required, min, max, step, maxLength } = field;
+function CampaignField({ field, value, onChange, dynamicOptions, disabled = false, helperText = "", warning = "", className = "" }) {
+  const { key, label, type, options, required, maxLength } = field;
   const availableOptions = dynamicOptions ?? options ?? [];
   const id = `campaign-${key}`;
-  const commonProps = {
-    id,
-    name: key,
-    value: value ?? "",
-    required: Boolean(required),
-    className: type === "readonly"
-      ? `${FIELD_CLASS} cursor-not-allowed bg-slate-50 font-semibold text-slate-500`
-      : FIELD_CLASS,
-    onChange: (event) => onChange(key, event.target.value),
-  };
 
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <label className="text-[11px] font-semibold text-slate-600" htmlFor={id}>
+    <div className={`flex min-w-0 flex-col gap-1.5 ${className}`}>
+      <label className="text-[12px] font-semibold text-slate-700" htmlFor={id}>
         {label}
         {required && <span className="ml-0.5 text-rose-600">*</span>}
       </label>
@@ -217,66 +244,53 @@ function CampaignField({ field, value, onChange, dynamicOptions, disabled = fals
           id={id}
           value={value ?? ""}
           options={availableOptions}
-          placeholder={disabled ? "Select category first" : `Select ${label.toLowerCase()}`}
+          placeholder={disabled ? "Select category first" : SELECT_PLACEHOLDERS[key] ?? `Select ${label.toLowerCase()}`}
           disabled={disabled}
           onChange={(selectedValue) => onChange(key, selectedValue)}
         />
       ) : (
         <input
-          {...commonProps}
-          type={type === "readonly" ? "text" : type}
-          readOnly={type === "readonly"}
-          disabled={type === "readonly"}
-          min={min}
-          max={max}
-          step={step}
+          id={id}
+          name={key}
+          type={type}
+          value={value ?? ""}
+          required={Boolean(required)}
           maxLength={maxLength}
-          inputMode={type === "number" ? "decimal" : undefined}
-          placeholder={
-            type === "readonly"
-              ? "Current logged-in user"
-              : type === "url"
-                ? "https://"
-                : type === "number"
-                  ? "Enter value"
-                  : `Enter ${label.toLowerCase()}`
-          }
+          placeholder={PLACEHOLDERS[key] ?? ""}
+          onChange={(event) => onChange(key, event.target.value)}
+          className={FIELD_CLASS}
         />
       )}
 
-      {key === "city" && (
-        <span className="text-right text-[9px] text-slate-400">{String(value ?? "").length}/25 characters</span>
+      {/* The counter only matters near the limit. */}
+      {key === "influencer_city" && String(value ?? "").length >= 20 && (
+        <span className="text-right text-[10.5px] text-amber-600">{String(value ?? "").length}/25 characters</span>
       )}
-      {(key === "male_audience_pct" || key === "female_audience_pct") && (
-        <span className="text-[9px] text-slate-400">Enter a value between 0 and 100.</span>
-      )}
-      {key === "poc" && (
-        <span className="text-[9px] text-slate-400">Automatically filled from your login.</span>
-      )}
-      {helperText && <span className="text-[9px] text-slate-400">{helperText}</span>}
+      {helperText && <span className="text-[10.5px] text-slate-500">{helperText}</span>}
+      {warning && <span role="status" className="text-[11.5px] font-semibold text-amber-700">{warning}</span>}
     </div>
   );
 }
 
-// Section 02 — Posts: what the influencer delivers for this one cost (components/PostsEditor.jsx).
+// Section 04 — Posts: what the influencer delivers for this one cost (components/PostsEditor.jsx).
 function PostsSection({ posts, onChange }) {
   return (
     <section
       id="campaign-posts"
       aria-labelledby="campaign-posts-title"
-      className="relative scroll-mt-5 overflow-visible rounded-xl border border-slate-200 bg-white shadow-[0_3px_14px_rgba(37,33,58,0.025)]"
+      className="relative scroll-mt-20 overflow-visible rounded-xl border border-slate-200 bg-white"
     >
-      <div className="flex items-start gap-3 border-b border-slate-100 px-4 py-4 sm:px-5">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-[10px] font-extrabold text-brand-700 ring-1 ring-inset ring-brand-100">
-          02
+      <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3.5 sm:px-5">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-600 text-[11px] font-bold text-white">
+          4
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h2 id="campaign-posts-title" className="text-[13px] font-bold text-slate-800">Posts</h2>
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-semibold text-slate-500">{posts.length} {posts.length === 1 ? "post" : "posts"}</span>
+            <h2 id="campaign-posts-title" className="text-[15px] font-bold text-slate-900">Posts</h2>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">{posts.length} {posts.length === 1 ? "post" : "posts"}</span>
           </div>
-          <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
-            Everything the influencer posts for this one cost, e.g. an Instagram reel, an Instagram story and a YouTube video, with the date each is due. Live date, link and views are added per post once it goes live.
+          <p className="mt-0.5 text-[12px] leading-relaxed text-slate-500">
+            Everything the influencer posts for this one cost (e.g. a reel, a story and a YouTube video), with the date each is due.
           </p>
         </div>
       </div>
@@ -292,9 +306,14 @@ export default function AddInfluencerCampaign({ onNavigate }) {
   const [values, setValues] = useState(() => createEmptyValues("Workspace User"));
   // One campaign (one cost) → its posts: e.g. Instagram reel + Instagram story + YouTube video.
   const [posts, setPosts] = useState(() => [emptyPost()]);
+  // Audience Age and Top Cities (Quote & Audience section), saved as audience_age_distribution / audience_city_distribution.
+  const [audience, setAudience] = useState(() => audienceForForm());
+  // First Cost (Quote): deliverable, cost and expected views per line; saved as quoted_cost_breakdown.
+  const [quote, setQuote] = useState(() => quoteForForm());
+  // Every campaign already saved, for the duplicate warning (loaded once; a failed load just means no warning).
+  const [existingCampaigns, setExistingCampaigns] = useState([]);
   const [loadingUser, setLoadingUser] = useState(true);
   const [agencies, setAgencies] = useState([]);
-  const [loadingAgencies, setLoadingAgencies] = useState(true);
   const [agencyLoadError, setAgencyLoadError] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(""); // form checks only; API results are shown as toasts
@@ -320,6 +339,10 @@ export default function AddInfluencerCampaign({ onNavigate }) {
         if (active) setLoadingUser(false);
       });
 
+    getCampaigns()
+      .then((items) => { if (active && Array.isArray(items)) setExistingCampaigns(items); })
+      .catch(() => {});
+
     getAgencies()
       .then((items) => {
         if (!active) return;
@@ -327,27 +350,57 @@ export default function AddInfluencerCampaign({ onNavigate }) {
       })
       .catch(() => {
         if (active) setAgencyLoadError("Agency list could not be loaded. Direct is still available.");
-      })
-      .finally(() => {
-        if (active) setLoadingAgencies(false);
       });
 
     return () => { active = false; };
   }, []);
 
+  // key → Map(normalized value → the most recent campaign with it)
+  const duplicateIndex = useMemo(() => {
+    const index = Object.fromEntries(Object.keys(DUPLICATE_KEYS).map((key) => [key, new Map()]));
+    for (const campaign of existingCampaigns) {
+      for (const [key, normalize] of Object.entries(DUPLICATE_KEYS)) {
+        const v = normalize(campaign[key]);
+        if (v) index[key].set(v, campaign); // campaigns come oldest first, so the last one wins
+      }
+    }
+    return index;
+  }, [existingCampaigns]);
+
+  function duplicateWarning(key) {
+    if (!DUPLICATE_KEYS[key]) return "";
+    const v = DUPLICATE_KEYS[key](values[key]);
+    if (v.length < MIN_DUPLICATE_LENGTH[key]) return "";
+    const match = duplicateIndex[key].get(v);
+    if (!match) return "";
+    const when = shortDate(match.created_at);
+    return `Already added: ${match.influencer_name}${when ? ` on ${when}` : ""} (${match.approval_status}).`;
+  }
+
   function scrollToSection(sectionId) {
     document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  function updateField(key, value) {
-    setValues((previous) => ({
-      ...previous,
-      [key]: value,
-      ...(key === "category" ? { services: "" } : {}),
-    }));
+  function onAudienceChange(next) {
+    setAudience(next);
     setError("");
   }
 
+  function updateField(key, value) {
+    setValues((previous) => {
+      const next = { ...previous, [key]: value, ...(key === "category" ? { services: "" } : {}) };
+      // Male % and Female % add up to 100: typing one fills the other, unless the other was typed by hand.
+      const other = { male_audience_pct: "female_audience_pct", female_audience_pct: "male_audience_pct" }[key];
+      if (other) {
+        const rest = (v) => String(Math.round((100 - Number(v)) * 10) / 10);
+        const wasAutoFilled = previous[other] === "" || (previous[key] !== "" && previous[other] === rest(previous[key]));
+        const n = Number(value);
+        if (wasAutoFilled) next[other] = value === "" || !Number.isFinite(n) || n < 0 || n > 100 ? "" : rest(value);
+      }
+      return next;
+    });
+    setError("");
+  }
 
   const agencyOptions = [
     "Direct",
@@ -361,24 +414,26 @@ export default function AddInfluencerCampaign({ onNavigate }) {
 
   function buildPayload() {
     const payload = {};
-    CAMPAIGN_FIELDS.forEach(({ key }) => {
+    CAMPAIGN_FIELDS.forEach(({ key, type }) => {
       if (key === "poc") {
         payload.poc = currentUser.name;
-      } else if (NUMERIC_FIELDS.has(key)) {
+      } else if (type === "number") {
         payload[key] = values[key] === "" ? "" : Number(values[key]);
       } else {
         payload[key] = String(values[key] ?? "").trim();
       }
     });
     payload.posts = postsPayload(posts);
-
-
+    Object.assign(payload, audiencePayload(audience));
+    payload.quoted_cost_breakdown = quotePayload(quote);
     return payload;
   }
 
   async function handleSubmit(event) {
     event.preventDefault();
     if (saving) return;
+    // Which button: "Save & add another" stays on this page with an empty form; "Save Campaign" goes Home.
+    const addAnother = event.nativeEvent?.submitter?.value === "another";
     setError("");
 
     if (!String(values.influencer_name ?? "").trim()) {
@@ -393,10 +448,24 @@ export default function AddInfluencerCampaign({ onNavigate }) {
       if (value !== "" && (Number(value) < 0 || Number(value) > 100)) {
         const label = key === "male_audience_pct" ? "Male Audience %" : "Female Audience %";
         setError(`${label} must be between 0 and 100.`);
-        document.getElementById(`campaign-${key}`)?.focus();
         scrollToSection("cost-audience");
+        document.getElementById(`campaign-audience-${key}`)?.focus({ preventScroll: true });
         return;
       }
+    }
+
+    const quoteError = quoteProblem(quote);
+    if (quoteError) {
+      setError(quoteError);
+      scrollToSection("cost-audience");
+      return;
+    }
+
+    const audienceError = audienceProblem(audience);
+    if (audienceError) {
+      setError(audienceError);
+      scrollToSection("cost-audience");
+      return;
     }
 
     const postError = postsProblem(posts);
@@ -408,12 +477,17 @@ export default function AddInfluencerCampaign({ onNavigate }) {
 
     setSaving(true); // locks every field until the API answers
     try {
-      await createCampaign(buildPayload());
-      toastSuccess("Campaign details saved successfully.");
+      const created = await createCampaign(buildPayload());
+      if (created?.id) setExistingCampaigns((list) => [...list, created]); // so the next one is checked against it too
+      toastSuccess(addAnother
+        ? `${values.influencer_name.trim()} saved. Ready for the next influencer.`
+        : "Campaign details saved successfully.");
       setValues(createEmptyValues(currentUser.name)); // success → reset the form
       setPosts([emptyPost()]);
+      setAudience(audienceForForm());
+      setQuote(quoteForForm());
       window.scrollTo({ top: 0, behavior: "smooth" });
-      window.setTimeout(() => onNavigate?.("/"), 850);
+      if (!addAnother) window.setTimeout(() => onNavigate?.("/"), 850);
     } catch (saveError) {
       toastError(saveError, "Unable to save campaign. Please try again."); // failure → keep what was typed
     } finally {
@@ -427,14 +501,11 @@ export default function AddInfluencerCampaign({ onNavigate }) {
         <div>
           <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-slate-500">Campaign management</div>
           <h1 className="mb-1 mt-1 text-[18px] font-bold tracking-[-0.3px] text-ink-800 md:text-[20px]">Add Campaign Details</h1>
-          <p className="m-0 max-w-[720px] text-xs leading-relaxed text-slate-500">
-            Add the campaign and influencer information below.
+          <p className="m-0 mt-1 text-[12px] text-slate-500">
+            POC: <span className="font-semibold text-slate-700">{loadingUser ? "…" : currentUser.name}</span>
           </p>
         </div>
-        <span className="rounded-full border border-brand-100 bg-brand-50 px-3 py-2 text-[10px] font-bold tracking-wide text-brand-700">NEW CAMPAIGN</span>
       </div>
-
-      {error && <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700" role="alert">{error}</div>}
 
       <form onSubmit={handleSubmit} aria-busy={saving}>
        <fieldset className="form-lock space-y-4" disabled={saving}>
@@ -443,26 +514,50 @@ export default function AddInfluencerCampaign({ onNavigate }) {
           <section
             id={section.id}
             aria-labelledby={`${section.id}-title`}
-            className="relative scroll-mt-5 overflow-visible rounded-xl border border-slate-200 bg-white shadow-[0_3px_14px_rgba(37,33,58,0.025)]"
+            className="relative scroll-mt-20 overflow-visible rounded-xl border border-slate-200 bg-white"
           >
-            <div className="flex items-start gap-3 border-b border-slate-100 px-4 py-4 sm:px-5">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-[10px] font-extrabold text-brand-700 ring-1 ring-inset ring-brand-100">
-                {section.number}
+            <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3.5 sm:px-5">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-600 text-[11px] font-bold text-white">
+                {Number(section.number)}
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <h2 id={`${section.id}-title`} className="text-[13px] font-bold text-slate-800">{section.title}</h2>
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-semibold text-slate-500">{section.fields.length} fields</span>
+                  <h2 id={`${section.id}-title`} className="text-[15px] font-bold text-slate-900">{section.title}</h2>
                 </div>
-                <p className="mt-1 text-[10px] leading-relaxed text-slate-500">{section.description}</p>
+                <p className="mt-0.5 text-[12px] leading-relaxed text-slate-500">{section.description}</p>
               </div>
             </div>
-            <div className="grid grid-cols-1 gap-x-4 gap-y-4 px-4 py-5 sm:grid-cols-2 sm:px-5 lg:grid-cols-3">
+            {section.id === "cost-audience" && (
+              // Three soft panels: Audience (age, then gender), then Quote and Cities side by side.
+              // White boxes on a light tint, so each group reads as one block at a glance.
+              <div className="space-y-4 px-4 py-5 sm:px-5">
+                <div className={PANEL}>
+                  <AgeDistribution value={audience} onChange={onAudienceChange} idPrefix="campaign-audience" />
+                  <div className="my-4 border-t border-dashed border-slate-200" />
+                  <GenderDistribution
+                    gender={{ male: values.male_audience_pct, female: values.female_audience_pct }}
+                    onGenderChange={updateField}
+                    idPrefix="campaign-audience"
+                  />
+                </div>
+                <div className="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                  <div className={PANEL}>
+                    <QuoteEditor value={quote} onChange={(next) => { setQuote(next); setError(""); }} idPrefix="campaign-quote" />
+                  </div>
+                  <div className={PANEL}>
+                    <CityDistribution value={audience} onChange={onAudienceChange} idPrefix="campaign-audience" />
+                  </div>
+                </div>
+              </div>
+            )}
+            {section.fields.length > 0 && (
+            <div className="grid grid-cols-2 gap-x-5 gap-y-5 px-4 py-5 sm:px-5 lg:grid-cols-12">
               {section.fields.map((fieldKey) => {
                 const field = FIELD_BY_KEY[fieldKey];
                 return (
                   <CampaignField
                     key={field.key}
+                    className={FIELD_SPAN[field.key] ?? DEFAULT_SPAN}
                     field={field}
                     value={values[field.key]}
                     onChange={updateField}
@@ -476,6 +571,7 @@ export default function AddInfluencerCampaign({ onNavigate }) {
                           : undefined
                     }
                     disabled={field.key === "services" && !values.category}
+                    warning={duplicateWarning(field.key)}
                     helperText={
                       field.key === "category"
                         ? serviceCatalog.loading
@@ -484,15 +580,14 @@ export default function AddInfluencerCampaign({ onNavigate }) {
                         : field.key === "services"
                           ? "Services depend on the selected category."
                           : field.key === "agency_source"
-                            ? loadingAgencies
-                              ? "Direct is available while agency names load."
-                              : agencyLoadError || "Direct is always available; other options come from Agency Details."
+                            ? agencyLoadError // only shown when agency names could not be loaded
                             : ""
                     }
                   />
                 );
               })}
             </div>
+            )}
           </section>
           {section.id === POSTS_AFTER_SECTION && (
             <PostsSection posts={posts} onChange={(next) => { setPosts(next); setError(""); }} />
@@ -500,26 +595,40 @@ export default function AddInfluencerCampaign({ onNavigate }) {
           </React.Fragment>
         ))}
 
-        <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-          <div className="max-w-[620px]">
-            <p className="m-0 text-[10px] font-semibold text-slate-600">Before saving</p>
-            <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
-              Influencer Name and a platform for every post are required. POC is auto-filled. Total cost, audit details and the first "Pending" approval stage are generated by the system. Ad videos are added after approval.
-            </p>
+        <div className="sticky bottom-0 z-20 flex flex-col gap-3 rounded-xl border border-slate-300 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div className="min-w-0">
+            {error ? (
+              <p role="alert" className="m-0 text-[12px] font-semibold text-rose-600">{error}</p>
+            ) : (
+              <p className="m-0 text-[12px] text-slate-600">
+                <span className="font-semibold text-slate-800">{values.influencer_name?.trim() || "New campaign"}</span>
+                {" · "}Quote <span className="font-semibold text-slate-800">{money(quoteTotalCost(quote))}</span>
+                {" · "}{posts.length} {posts.length === 1 ? "post" : "posts"}
+              </p>
+            )}
           </div>
           <div className="flex w-full items-center gap-2 sm:w-auto">
             <button
               type="button"
               onClick={() => onNavigate?.("/")}
               disabled={saving}
-              className="h-10 flex-1 rounded-lg border border-slate-200 bg-white px-4 text-[11px] font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-60 sm:flex-none"
+              className="h-10 flex-1 rounded-lg border border-slate-300 bg-white px-4 text-[12px] font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60 sm:flex-none"
             >
               Cancel
             </button>
             <button
               type="submit"
+              value="another"
               disabled={saving || loadingUser}
-              className="h-10 min-w-[132px] flex-1 rounded-lg bg-brand-600 px-4 text-[11px] font-bold text-white transition hover:bg-brand-700 disabled:cursor-wait disabled:opacity-60 sm:flex-none"
+              className="h-10 flex-1 rounded-lg border border-brand-600 bg-white px-4 text-[12px] font-bold text-brand-700 transition hover:bg-brand-50 disabled:cursor-wait disabled:opacity-60 sm:flex-none"
+            >
+              Save &amp; add another
+            </button>
+            <button
+              type="submit"
+              value="close"
+              disabled={saving || loadingUser}
+              className="h-10 min-w-[140px] flex-1 rounded-lg bg-brand-600 px-4 text-[12px] font-bold text-white transition hover:bg-brand-700 disabled:cursor-wait disabled:opacity-60 sm:flex-none"
             >
               {saving ? "Saving…" : "Save Campaign"}
             </button>

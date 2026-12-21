@@ -8,12 +8,15 @@ import { badRequest } from "../http.js";
 import { columnList, has, label, placeholders, assignments, toDate } from "./shared.js";
 import { campaignScope } from "./adVideos.js";
 
-// The post fields a user may set, and how each is read.
+// The post fields a user may set, and how each is read. post_status is not one of them: it changes
+// only through a post step (addPostActivity below).
 const TEXT = ["platform", "post_type", "profile_url", "video_link"];
 const INTS = ["follower_count", "views", "likes", "comments", "shares", "reposts", "saves"];
+// The fees are per post (migrations/0027); the campaign's fee columns are their totals.
+export const FEE_FIELDS = ["influencer_fee", "agency_fee", "other_cost"];
 // Fields that used to be the campaign's own and are now a post's. Sent at the top level of a campaign
 // (old callers, no `posts` list), they go to Post 1.
-export const POST_FIELDS = [...TEXT, ...INTS, "live_date", "due_date", "comment_added"];
+export const POST_FIELDS = [...TEXT, ...INTS, ...FEE_FIELDS, "live_date", "due_date", "comment_added"];
 // Fields that never were the campaign's own (so old top-level callers cannot send them).
 const NEW_POST_FIELDS = ["post_type", "due_date"];
 const LEGACY_FIELDS = POST_FIELDS.filter((f) => !NEW_POST_FIELDS.includes(f));
@@ -42,6 +45,11 @@ export function postToApi(row) {
     saves: row.saves,
     comment_added: row.comment_added === 1 ? "Yes" : row.comment_added === 0 ? "No" : "",
     total_engagement: [row.likes, row.comments, row.shares, row.reposts, row.saves].reduce((t, v) => t + (Number(v) || 0), 0),
+    post_status: row.post_status || "Pending",
+    influencer_fee: row.influencer_fee,
+    agency_fee: row.agency_fee,
+    other_cost: row.other_cost,
+    total_cost: FEE_FIELDS.reduce((t, key) => t + (Number(row[key]) || 0), 0),
   };
 }
 
@@ -55,6 +63,14 @@ export async function postsByCampaign(db, scope) {
 }
 
 /* ── Input ────────────────────────────────────────────────────────────────── */
+
+function toMoney(key, value, where) {
+  if (value === "" || value === null || value === undefined) return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) throw badRequest(`${where}: ${label(key)} must be a number.`);
+  if (n < 0) throw badRequest(`${where}: ${label(key)} cannot be negative.`);
+  return n;
+}
 
 function toInt(key, value, where) {
   if (value === "" || value === null || value === undefined) return null;
@@ -72,6 +88,7 @@ function postColumns(input, index, { isNew = true } = {}) {
   const cols = {};
   for (const key of TEXT) cols[key] = String(input?.[key] ?? "").trim();
   for (const key of INTS) cols[key] = toInt(key, input?.[key], where);
+  for (const key of FEE_FIELDS) cols[key] = toMoney(key, input?.[key], where);
   try {
     cols.live_date = toDate("live_date", input?.live_date);
     cols.due_date = toDate("due_date", input?.due_date);
@@ -145,7 +162,9 @@ export function postStatements(idSql, idArgs, posts, existingIds, me, now) {
 }
 
 // Recalculates the campaign's summary columns from its posts (see the migration's header).
+// The fees are the totals of the posts that are not Dropped (migrations/0027).
 const OF_CAMPAIGN = "FROM campaign_posts p WHERE p.campaign_id = influencer_campaigns.id";
+const OF_ACTIVE = `${OF_CAMPAIGN} AND p.post_status <> 'Dropped'`;
 export const SYNC_CAMPAIGN_FROM_POSTS = `UPDATE influencer_campaigns SET
   platform       = COALESCE((SELECT group_concat(DISTINCT p.platform) ${OF_CAMPAIGN} AND p.platform <> ''), ''),
   profile_url    = COALESCE((SELECT p.profile_url ${OF_CAMPAIGN} AND p.profile_url <> '' ORDER BY p.post_no LIMIT 1), ''),
@@ -159,5 +178,8 @@ export const SYNC_CAMPAIGN_FROM_POSTS = `UPDATE influencer_campaigns SET
   shares         = (SELECT SUM(p.shares) ${OF_CAMPAIGN}),
   reposts        = (SELECT SUM(p.reposts) ${OF_CAMPAIGN}),
   saves          = (SELECT SUM(p.saves) ${OF_CAMPAIGN}),
-  comment_added  = (SELECT MAX(p.comment_added) ${OF_CAMPAIGN})`;
+  comment_added  = (SELECT MAX(p.comment_added) ${OF_CAMPAIGN}),
+  influencer_fee = (SELECT SUM(p.influencer_fee) ${OF_ACTIVE}),
+  agency_fee     = (SELECT SUM(p.agency_fee) ${OF_ACTIVE}),
+  other_cost     = (SELECT SUM(p.other_cost) ${OF_ACTIVE})`;
 export const syncStatement = (idSql, idArgs) => [`${SYNC_CAMPAIGN_FROM_POSTS} WHERE id = ${idSql}`, ...idArgs];

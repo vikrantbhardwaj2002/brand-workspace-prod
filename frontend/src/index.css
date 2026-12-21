@@ -19,6 +19,11 @@
     min-height: 100%;
     margin: 0;
   }
+  /* A sideways two-finger swipe (e.g. scrolling a wide table to its left edge) must not make the
+     browser go back a page. Back / forward still work with the buttons and keyboard. */
+  html, body {
+    overscroll-behavior-x: none;
+  }
   body {
     background: #f8f7fc;
     color: #2b2640;

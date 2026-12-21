@@ -99,16 +99,20 @@ export const getCampaigns = ({ years, months } = {}) => get(`/campaigns${querySt
 // Edit Campaign dialog. Workflow statuses in the body are ignored by the server.
 export const updateCampaign = (campaignId, updates) => patch(`/campaigns/${id(campaignId)}`, updates);
 export const getCampaign = (campaignId) => get(`/campaigns/${id(campaignId)}`);
-// Approval dialog. activity = { status, comment, sent_to?, live_date?, video_link? }
-// sent_to = user id of the "Send to" person (required for stages with fields: ["sent_to"] in workflows.js).
+// Approval dialog. activity = { status, comment, sent_to?, script_link?, draft_link?, post_fees? }
+// sent_to = user id of the "Send to" person (required for "Sent for approval", workflows.js).
+// post_fees = [{ post_id, influencer_fee, agency_fee, other_cost }] when Negotiation is sent for approval.
 export const addCampaignActivity = (campaignId, workflow, activity) =>
   post(`/campaigns/${id(campaignId)}/activities`, { workflow, ...activity });
+// A post goes live / is dropped / revived. activity = { status: "Live" | "Dropped" | "Pending", comment, live_date?, video_link? }
+// Returns the whole campaign.
+export const addPostActivity = (postId, activity) => post(`/posts/${id(postId)}/activities`, activity);
 // "Send to" dropdowns: [{ user_id, name, roles }] of every active user with a role.
 // The dialogs keep only the people workflows.js allows (sendToOptions).
 export const getUsersWithRoles = sharedLoad(() => get("/users/roles"));
 // Category → service catalog for the forms; cleared when a category or service is added below.
 export const getServiceCatalog = sharedLoad(() => get("/services"));
-export { getViews, saveViews } from "./savedViews.js"; // frontend-only config, no backend
+export { getViews } from "./savedViews.js"; // frontend-only config, no backend
 
 /* ── EDITING & GO-LIVE ───────────────────────────────────────────────────────── */
 
@@ -120,9 +124,9 @@ export const getAdVideos = (campaignId) => get(`/campaigns/${id(campaignId)}/ad-
 // video = { note, editor_id } (editor_id null = unassigned)
 export const createAdVideo = (campaignId, video) => post(`/campaigns/${id(campaignId)}/ad-videos`, video);
 export const updateAdVideo = (adVideoId, video) => patch(`/ad-videos/${id(adVideoId)}`, video);
-// Ads Name / Ads Code only (perf team): never changes the perf status.
+// Ads details: Meta Ads Name / Perf Live Date (perf team) and the Editor Output URL / Meta Ads Code (until Live). Never changes the status.
 export const updateAdVideoAds = (adVideoId, ads) => patch(`/ad-videos/${id(adVideoId)}/ads`, ads);
-// workflow = "editor" | "perf"; activity = { status, comment, sent_to?, editor_output_url?, per_live_date? }
+// workflow = "video" (the Ad Video Status); activity = { status, comment, sent_to?, editor_output_url?, meta_ads_code?, per_live_date?, new_editor_id? }
 export const addAdVideoActivity = (adVideoId, workflow, activity) =>
   post(`/ad-videos/${id(adVideoId)}/activities`, { workflow, ...activity });
 

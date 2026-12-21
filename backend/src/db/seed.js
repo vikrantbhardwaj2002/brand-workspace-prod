@@ -15,8 +15,10 @@ import {
   serviceCatalog as seedServiceCatalog,
   couponOrders as seedCouponOrders,
 } from "./sampleData.js";
+import { fillSampleAudience } from "./sampleAudience.js";
 import { storedPassword } from "../passwords.js";
 import { SYNC_CAMPAIGN_FROM_POSTS } from "../services/posts.js";
+import { VIDEO_STATUS, APPROVAL_STAGE, APPROVAL_STATUS, POST_STATUS } from "../../../shared/workflows.js";
 
 const SEED_TIME = "2026-01-01T09:00:00+05:30";
 const DEMO_PASSWORD = "demo123";
@@ -30,6 +32,26 @@ const addDays = (isoDate, days) => {
   if (!m) return null;
   return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + days)).toISOString().slice(0, 10);
 };
+
+// The sample records use the old approval statuses (one gate, then Live). They are moved to the
+// stages exactly as migrations/0027_approval_stages.sql moves real data.
+const OLD_APPROVAL = {
+  "Pending":           [APPROVAL_STAGE.PENDING, APPROVAL_STATUS.PENDING],
+  "Sent for approval": [APPROVAL_STAGE.SOFT_APPROVAL, APPROVAL_STATUS.SENT_FOR_APPROVAL],
+  "Changes Requested": [APPROVAL_STAGE.SOFT_APPROVAL, APPROVAL_STATUS.CHANGES_REQUESTED],
+  "Approved":          [APPROVAL_STAGE.NEGOTIATION, APPROVAL_STATUS.PENDING],
+  "Live":              [APPROVAL_STAGE.SHOOT_DRAFT, APPROVAL_STATUS.APPROVED],
+  "Rejected":          [APPROVAL_STAGE.SOFT_APPROVAL, APPROVAL_STATUS.DROPPED],
+};
+const DROPPED_AFTER = { "Approved": APPROVAL_STAGE.NEGOTIATION, "Live": APPROVAL_STAGE.SHOOT_DRAFT, "Sent for approval": APPROVAL_STAGE.SOFT_APPROVAL,
+  "Changes Requested": APPROVAL_STAGE.SOFT_APPROVAL, "Rejected": APPROVAL_STAGE.SOFT_APPROVAL };
+function newApproval(c) {
+  const old = c.approval_status || "Pending";
+  if (old !== "Dropped") return OLD_APPROVAL[old] ?? OLD_APPROVAL.Pending;
+  const history = c.approval_history ?? [];
+  const before = history.slice(0, history.findLastIndex((e) => e.status === "Dropped")).filter((e) => e.status !== "Dropped").at(-1)?.status;
+  return [DROPPED_AFTER[before] ?? APPROVAL_STAGE.PENDING, APPROVAL_STATUS.DROPPED];
+}
 
 export function seed(db) {
   const audit = (userId, at = SEED_TIME) => [at, userId, at, userId];
@@ -62,7 +84,7 @@ export function seed(db) {
   addUser("Perf Team", { email: "perf@yesmadam.com", roles: ["perf_team"] });
   EDITOR_NAMES.forEach((name) => addUser(name, { roles: ["editor"] }));
 
-  const HISTORY_KEYS = ["approval_history", "editor_status_history", "perf_team_history"];
+  const HISTORY_KEYS = ["approval_history", "video_status_history"];
   for (const c of seedCampaigns) {
     if (c.poc) addUser(c.poc, { roles: ["influencer"] });
     if (c.editor_assigned_to) addUser(c.editor_assigned_to, { roles: ["editor"] });
@@ -102,42 +124,44 @@ export function seed(db) {
   // ── Campaigns and their histories ──────────────────────────
   const insertCampaign = db.prepare(`INSERT INTO influencer_campaigns (
       id, coupon_code, service_id, agency_id, poc_user_id,
-      influencer_name, platform, profile_url, follower_count, mobile, gender, language, city, region, niche,
+      influencer_name, platform, profile_url, follower_count, influencer_mobile, influencer_gender, influencer_language, influencer_city, region, niche,
       influencer_tier, male_audience_pct, female_audience_pct,
       date, live_date, coupon_end_date, content_type, cohort, video_link, ad_rights_days,
       comment_added, influencer_fee, agency_fee, other_cost,
       views, likes, comments, shares, reposts, saves,
-      approval_status,
+      approval_stage, approval_status,
       created_at, created_by, modified_at, modified_by)
-    VALUES (${Array(40).fill("?").join(", ")})`);
+    VALUES (${Array(41).fill("?").join(", ")})`);
   const insertHistory = {
-    approval_history: db.prepare(`INSERT INTO approval_history (campaign_id, status, sent_to, remarks, created_at, created_by, modified_at, modified_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
-    editor_status_history: db.prepare(`INSERT INTO editor_status_history (campaign_id, ad_video_id, editor_id, status, sent_to, editor_output_url, remarks, created_at, created_by, modified_at, modified_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-    perf_team_history: db.prepare(`INSERT INTO perf_team_history (campaign_id, ad_video_id, status, per_live_date, ads_name, remarks, created_at, created_by, modified_at, modified_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    approval_history: db.prepare(`INSERT INTO approval_history (campaign_id, status, stage, sent_to, remarks, created_at, created_by, modified_at, modified_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    ad_video_history: db.prepare(`INSERT INTO ad_video_history (campaign_id, ad_video_id, editor_id, status, sent_to, editor_output_url, meta_ads_code,
+        meta_ads_name, per_live_date, remarks, created_at, created_by, modified_at, modified_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   };
   const setSentTo = db.prepare("UPDATE influencer_campaigns SET approval_sent_to = ? WHERE id = ?");
-  const insertVideo = db.prepare(`INSERT INTO ad_videos (campaign_id, video_no, note, editor_id, assigned_by, assigned_date, editor_status,
-      editor_approval_sent_to, editor_output_url, perf_team_status, ads_name, per_live_date, created_at, created_by, modified_at, modified_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const insertVideo = db.prepare(`INSERT INTO ad_videos (campaign_id, video_no, video_type, note, editor_id, assigned_by, assigned_date, video_status,
+      editor_approval_sent_to, editor_output_url, meta_ads_code, meta_ads_name, per_live_date, created_at, created_by, modified_at, modified_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const leadId = uid("Influencer Lead");
-  // Adds one ad video with its histories; returns its ads name. A campaign's sample record holds Ad Video 1.
+  // Adds one ad video with its history; returns its ads name. A campaign's sample record holds Ad Video 1.
   const addVideo = (c, no, v) => {
-    const adsName = v.ads_name || `${c.influencer_name.replace(/[^\p{L}\p{N}]+/gu, "")}_${c.id}_AV${no}`;
+    const isDirectSample = v.video_type === "direct";
+    const adsName = isDirectSample ? v.ads_name ?? "" : v.ads_name || `${c.influencer_name.replace(/[^\p{L}\p{N}]+/gu, "")}_${c.id}_AV${no}`;
     const editorId = v.editor_assigned_to ? uid(v.editor_assigned_to) : null;
-    const sentTo = (v.editor_status_history ?? []).filter((e) => e.sent_to).at(-1)?.sent_to;
-    const videoId = Number(insertVideo.run(c.id, no, v.editor_assigned_to_remarks ?? "", editorId, editorId ? leadId : null,
-      orNull(v.editor_assigned_date), v.editor_status || "Pending", sentTo ? uid(sentTo) : null, v.editor_output_url ?? "",
-      v.perf_team_status || null, adsName, orNull(v.per_live_date), ...audit(leadId, v.created_at ?? SEED_TIME)).lastInsertRowid);
-    for (const e of v.editor_status_history ?? []) {
+    const status = v.video_status || VIDEO_STATUS.PENDING;
+    const steps = v.video_status_history ?? [];
+    const adsCode = v.meta_ads_code ?? "";
+    const sentTo = steps.filter((e) => e.sent_to).at(-1)?.sent_to;
+    const videoId = Number(insertVideo.run(c.id, no, v.video_type ?? "perf_cut", v.editor_assigned_to_remarks ?? "", editorId, editorId ? leadId : null,
+      orNull(v.editor_assigned_date), status, sentTo ? uid(sentTo) : null, v.editor_output_url ?? "",
+      adsCode, adsName, orNull(v.per_live_date), ...audit(leadId, v.created_at ?? SEED_TIME)).lastInsertRowid);
+    for (const e of steps) {
       // Who the editor was at that step: usually today's, unless the lead changed it later.
       const stepEditor = e.editor === undefined ? v.editor_assigned_to : e.editor;
-      insertHistory.editor_status_history.run(c.id, videoId, stepEditor ? uid(stepEditor) : null, e.status, e.sent_to ? uid(e.sent_to) : null, e.editor_output_url ?? "", e.comment ?? "", ...audit(uid(e.user), e.created_at));
-    }
-    for (const e of v.perf_team_history ?? []) {
-      insertHistory.perf_team_history.run(c.id, videoId, e.status, orNull(e.per_live_date), e.ads_name ?? "", e.comment ?? "", ...audit(uid(e.user), e.created_at));
+      insertHistory.ad_video_history.run(c.id, videoId, stepEditor ? uid(stepEditor) : null, e.status, e.sent_to ? uid(e.sent_to) : null,
+        e.editor_output_url ?? "", e.meta_ads_code ?? "", e.ads_name || adsName, orNull(e.per_live_date),
+        e.comment ?? "", ...audit(uid(e.user), e.created_at));
     }
     return adsName;
   };
@@ -145,31 +169,42 @@ export function seed(db) {
   // Posts (migrations/0012): Post 1 = the campaign's own platform / profile / live date / numbers,
   // then its extra posts (sampleScenarios.js, EXTRA_POSTS). The campaign's summary columns are
   // recalculated from them at the end, as the server does after every post change.
+  // A post with a live date is Live; the campaign's fees go on Post 1 (fees are per post, 0027).
   const insertPost = db.prepare(`INSERT INTO campaign_posts (campaign_id, post_no, platform, post_type, profile_url, follower_count,
-      live_date, due_date, video_link, views, likes, comments, shares, reposts, saves, comment_added, created_at, created_by, modified_at, modified_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      live_date, due_date, video_link, views, likes, comments, shares, reposts, saves, comment_added, post_status,
+      influencer_fee, agency_fee, other_cost, created_at, created_by, modified_at, modified_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const addPost = (c, no, p) => insertPost.run(c.id, no, p.platform ?? "", p.post_type ?? "", p.profile_url ?? "", orNull(p.follower_count),
     orNull(p.live_date), orNull(p.due_date), p.video_link ?? "", orNull(p.views), orNull(p.likes), orNull(p.comments), orNull(p.shares), orNull(p.reposts), orNull(p.saves),
-    yesNo(p.comment_added), ...audit(uid(c.created_by), c.created_at ?? SEED_TIME));
+    yesNo(p.comment_added), p.live_date ? POST_STATUS.LIVE : POST_STATUS.PENDING,
+    no === 1 ? orNull(c.influencer_fee) : null, no === 1 ? orNull(c.agency_fee) : null, no === 1 ? orNull(c.other_cost) : null,
+    ...audit(uid(c.created_by), c.created_at ?? SEED_TIME));
 
   for (const c of seedCampaigns) {
     insertCampaign.run(
       c.id, orNull(c.coupon_code), serviceId(c.category, c.services), agencyId(c.agency_source), c.poc ? uid(c.poc) : null,
-      c.influencer_name, c.platform ?? "", c.profile_url ?? "", orNull(c.follower_count), c.mobile ?? "",
-      c.gender ?? "", c.language ?? "", c.city ?? "", c.region ?? "", c.niche ?? "",
+      c.influencer_name, c.platform ?? "", c.profile_url ?? "", orNull(c.follower_count), c.influencer_mobile ?? "",
+      c.influencer_gender ?? "", c.influencer_language ?? "", c.influencer_city ?? "", c.region ?? "", c.niche ?? "",
       c.influencer_tier ?? "", orNull(c.male_audience_pct), orNull(c.female_audience_pct),
       // Coupon End Date: the record's own (null = open), else 30 days after going live.
       c.date ?? "", orNull(c.live_date), "coupon_end_date" in c ? c.coupon_end_date ?? null : addDays(c.live_date, 30), c.content_type ?? "", c.cohort ?? "",
       c.video_link ?? "", orNull(c.ad_rights_days),
       yesNo(c.comment_added), orNull(c.influencer_fee), orNull(c.agency_fee), orNull(c.other_cost),
       orNull(c.views), orNull(c.likes), orNull(c.comments), orNull(c.shares), orNull(c.reposts), orNull(c.saves),
-      c.approval_status || "Pending",
+      ...newApproval(c),
       c.created_at ?? SEED_TIME, uid(c.created_by), c.modified_at ?? SEED_TIME, uid(c.modified_by),
     );
+    // The sample steps are steps of the old flow (no stage); a moved campaign gets the same row the migration writes.
     for (const e of c.approval_history ?? []) {
-      insertHistory.approval_history.run(c.id, e.status, e.sent_to ? uid(e.sent_to) : null, e.comment ?? "", ...audit(uid(e.user), e.created_at));
+      insertHistory.approval_history.run(c.id, e.status, null, e.sent_to ? uid(e.sent_to) : null, e.comment ?? "", ...audit(uid(e.user), e.created_at));
     }
-    if (c.editor_assigned_to || (c.editor_status && c.editor_status !== "Pending")) adsNames.set(c.id, addVideo(c, 1, c));
+    const [stage, status] = newApproval(c);
+    const old = c.approval_status || "Pending";
+    if (old !== "Pending") {
+      const at = (c.approval_history ?? []).at(-1)?.created_at ?? c.created_at ?? SEED_TIME;
+      insertHistory.approval_history.run(c.id, status, stage, null, `Moved to the new approval flow: ${old} → ${stage} · ${status}`, ...audit(systemId, at));
+    }
+    if (c.editor_assigned_to || (c.video_status && c.video_status !== VIDEO_STATUS.PENDING)) adsNames.set(c.id, addVideo(c, 1, c));
     (c.extra_ad_videos ?? []).forEach((v) => addVideo(c, v.video_no, v)); // sampleScenarios.js, EXTRA_AD_VIDEOS
     addPost(c, 1, c);
     (c.extra_posts ?? []).forEach((p, i) => addPost(c, i + 2, p));
@@ -197,4 +232,7 @@ export function seed(db) {
   seedMetaAds.forEach((r) => insertMeta.run(r.campaign_id, r.ads_name ?? adsNames.get(r.campaign_id) ?? "", r.platform ?? "", orNull(r.perf_live_date),
     orNull(r.report_date), r.funnel ?? "", r.location ?? "", r.ad_format ?? "", r.spends, r.ctr, r.cpv, r.cpi, r.cpr, r.cpla,
     r.hook_pct, r.hold_pct, r.vtr25, r.vtr50, r.vtr100, ...audit(systemId)));
+
+  // ── Sample audience profile + First Cost (Quote), for the Stage 1 view ──
+  fillSampleAudience(db);
 }

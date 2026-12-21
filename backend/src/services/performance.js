@@ -307,7 +307,7 @@ export async function listAdsReport(db, query) {
            m.spends, m.ctr, m.cpv, m.cpi, m.cpr, m.cpla, m.hook_pct, m.hold_pct, m.vtr25, m.vtr50, m.vtr100
     FROM meta_ads_performance m
     JOIN influencer_campaigns c ON c.id = m.campaign_id
-    LEFT JOIN ad_videos  v   ON v.ads_name = m.ads_name COLLATE NOCASE AND m.ads_name <> '' AND v.campaign_id = m.campaign_id
+    LEFT JOIN ad_videos  v   ON v.meta_ads_name = m.ads_name COLLATE NOCASE AND m.ads_name <> '' AND v.campaign_id = m.campaign_id
     LEFT JOIN services   s   ON s.id   = c.service_id
     LEFT JOIN categories cat ON cat.id = s.category_id
     ${whereClause([...live.sql, ...report.sql])}

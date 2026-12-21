@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { getCampaigns, getCampaign, getViews, updateCampaign, addCampaignActivity, saveViews, getCurrentUser } from "../utils/api";
+import { getCampaigns, getCampaign, getViews, updateCampaign, addCampaignActivity, getCurrentUser } from "../utils/api";
 import CampaignFilters from "../components/CampaignFilters";
 import CampaignTable from "../components/CampaignTable";
-import CampaignEditDialog from "../components/CampaignEditDialog";
+import { CAMPAIGN_CHANNEL } from "./EditCampaign";
 import AdVideosDialog from "../components/AdVideosDialog";
 import ApprovalDialog from "../components/ApprovalDialog";
 import ViewConfiguration from "../components/ViewConfiguration";
@@ -15,8 +15,6 @@ export default function Home() {
   const scriptHostRef = useRef(null);
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [editCampaign, setEditCampaign] = useState(null);
-  const [editCampaignIndex, setEditCampaignIndex] = useState(null);
   const [currentUser, setCurrentUser] = useState(null);
   const [videosCampaign, setVideosCampaign] = useState(null); // campaign whose Ad Videos dialog is open
   const [approvalCampaign, setApprovalCampaign] = useState(null);
@@ -29,14 +27,34 @@ export default function Home() {
     const originalDocumentAdd = document.addEventListener;
     const originalWindowAdd = window.addEventListener;
 
+    // Edit Campaign opens in a new tab (pages/EditCampaign.jsx).
     const handleEditCampaign = (event) => {
-      const campaign = event.detail?.campaign;
-      const index = event.detail?.index;
-      if (!campaign) return;
-      setEditCampaign({ ...campaign });
-      setEditCampaignIndex(Number.isInteger(index) ? index : null);
+      const id = event.detail?.campaign?.id;
+      if (id === null || id === undefined) return;
+      window.open(`${import.meta.env.BASE_URL.replace(/\/$/, "")}/edit-campaign/${encodeURIComponent(id)}`, "_blank");
     };
     window.addEventListener("brand-workspace:edit-campaign", handleEditCampaign);
+
+    // A campaign saved in an Edit Campaign tab: refresh its row here.
+    let channel = null;
+    try {
+      channel = new BroadcastChannel(CAMPAIGN_CHANNEL);
+      channel.onmessage = async (event) => {
+        if (event.data?.type !== "campaign-updated") return;
+        const localCampaigns = window.__INFLUENCER_DASHBOARD_DATA__?.campaigns;
+        const index = Array.isArray(localCampaigns) ? localCampaigns.findIndex((c) => String(c.id) === String(event.data.id)) : -1;
+        if (index < 0) return;
+        try {
+          const fresh = await getCampaign(event.data.id);
+          localCampaigns[index] = fresh;
+          window.dispatchEvent(new CustomEvent("brand-workspace:campaign-updated", { detail: { campaign: fresh, index } }));
+        } catch {
+          // The save went through; this table shows it after a reload.
+        }
+      };
+    } catch {
+      // No BroadcastChannel: the table shows edits after a reload.
+    }
 
     const handleOpenApproval = (event) => {
       const campaign = event.detail?.campaign;
@@ -80,7 +98,7 @@ export default function Home() {
 
         setCurrentUser(me);
         window.__INFLUENCER_DASHBOARD_DATA__ = { campaigns, views, user: me };
-        window.__INFLUENCER_DASHBOARD_API__ = { updateCampaign, saveViews };
+        window.__INFLUENCER_DASHBOARD_API__ = { updateCampaign };
 
         // Let ViewConfiguration hydrate from window globals before the script runs.
         window.dispatchEvent(new CustomEvent("brand-workspace:data-ready"));
@@ -114,6 +132,7 @@ export default function Home() {
     return () => {
       cancelled = true;
       window.removeEventListener("brand-workspace:edit-campaign", handleEditCampaign);
+      channel?.close();
       window.removeEventListener("brand-workspace:open-approval", handleOpenApproval);
       window.removeEventListener("brand-workspace:open-ad-videos", handleOpenVideos);
       window.removeEventListener("brand-workspace:date-filter", handleDateFilter);
@@ -127,7 +146,6 @@ export default function Home() {
     };
   }, []);
 
-  const closeEditDialog = () => { setEditCampaign(null); setEditCampaignIndex(null); };
 
   const closeApproval = () => { setApprovalCampaign(null); setApprovalIndex(null); };
 
@@ -148,45 +166,19 @@ export default function Home() {
     }
   };
 
-  // `activity` already carries any stage fields (e.g. "Live" → live_date + video_link);
-  // the server saves them on the campaign together with the step, in one call.
-  const handleApprovalActivity = async (activity) => {
+  // `activity` already carries any stage fields (e.g. Negotiation → post_fees);
+  // the server saves them together with the step, in one call.
+  const handleApprovalActivity = (activity) => saveApprovalStep((base) => addCampaignActivity(base.id, "approval", activity));
+  const saveApprovalStep = async (send) => {
     if (approvalIndex === null || approvalIndex === undefined) return;
     const localCampaigns = window.__INFLUENCER_DASHBOARD_DATA__?.campaigns;
     const base = (Array.isArray(localCampaigns) && localCampaigns[approvalIndex]) || approvalCampaign;
-    const saved = await addCampaignActivity(base.id, "approval", activity);
+    const saved = await send(base);
     if (Array.isArray(localCampaigns)) localCampaigns[approvalIndex] = saved;
     setApprovalCampaign(saved); // refresh the dialog's history
     window.dispatchEvent(new CustomEvent("brand-workspace:campaign-updated", {
       detail: { campaign: saved, index: approvalIndex },
     }));
-  };
-
-  const handleSaveCampaign = async (updatedCampaign) => {
-    if (!editCampaign) return;
-    const totalCost = [updatedCampaign.influencer_fee, updatedCampaign.agency_fee, updatedCampaign.other_cost]
-      .reduce((sum, v) => sum + (Number(v) || 0), 0);
-    const nextCampaign = {
-      ...editCampaign,
-      ...updatedCampaign,
-      poc: editCampaign.poc ?? updatedCampaign.poc ?? "",
-      total_cost: totalCost,
-      modified_at: new Date().toISOString(),
-      modified_by: currentUser?.name || "Workspace User",
-    };
-    const saveKey = editCampaign.id;
-    if (saveKey === null || saveKey === undefined) {
-      throw new Error("Unable to identify this campaign. Close the dialog and open it again.");
-    }
-    const savedCampaign = await updateCampaign(saveKey, nextCampaign);
-    const localCampaigns = window.__INFLUENCER_DASHBOARD_DATA__?.campaigns;
-    if (Array.isArray(localCampaigns) && Number.isInteger(editCampaignIndex)) {
-      localCampaigns[editCampaignIndex] = savedCampaign || nextCampaign;
-    }
-    window.dispatchEvent(new CustomEvent("brand-workspace:campaign-updated", {
-      detail: { campaign: savedCampaign || nextCampaign, index: editCampaignIndex },
-    }));
-    closeEditDialog();
   };
 
   if (loadError) {
@@ -220,15 +212,6 @@ export default function Home() {
 
           <CampaignTable />
 
-          {/* Mounted only while open: it loads the service catalog when it mounts. */}
-          {editCampaign && (
-            <CampaignEditDialog
-              open
-              campaign={editCampaign}
-              onClose={closeEditDialog}
-              onSave={handleSaveCampaign}
-            />
-          )}
           {videosCampaign && (
             <AdVideosDialog
               campaign={videosCampaign}

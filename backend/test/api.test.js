@@ -10,6 +10,17 @@ import { campaigns as sampleCampaigns } from "../src/db/sampleData.js";
 let server;
 let base;
 const tokens = {};
+// Puts a campaign straight to "draft approved" with its posts Live (a post's Live date / Video link can
+// only be entered once it is Live). A campaign without posts gets Post 1.
+function makeLive(id) {
+  const db = server.db.raw;
+  const now = new Date().toISOString();
+  db.prepare("UPDATE influencer_campaigns SET approval_stage = 'Shoot Aligned & Draft', approval_status = 'Approved' WHERE id = ?").run(id);
+  if (!db.prepare("SELECT 1 FROM campaign_posts WHERE campaign_id = ?").all(id).length) {
+    db.prepare("INSERT INTO campaign_posts (campaign_id, post_no, platform, created_at, modified_at) VALUES (?, 1, 'Others', ?, ?)").run(id, now, now);
+  }
+  db.prepare("UPDATE campaign_posts SET post_status = 'Live' WHERE campaign_id = ?").run(id);
+}
 
 async function call(method, path, { token, body } = {}) {
   const res = await fetch(`${base}${path}`, {
@@ -102,21 +113,101 @@ test("GET /campaigns returns the UI shape with computed fields", async () => {
   assert.equal(c.comment_added, "Yes");
   assert.equal(c.ad_videos.length, 1);
   assert.equal(c.ad_videos_ready, "1 of 1 ready"); // summed up over the ad videos
-  assert.equal(c.ad_videos[0].editor_status_history.at(-1).status, c.ad_videos[0].editor_status);
+  assert.equal(c.ad_videos[0].video_status_history.at(-1).status, c.ad_videos[0].video_status);
+});
+
+test("Audience Age and Top Cities: saved as JSON, tidied, checked, and cleared with null", async () => {
+  const api = as("admin");
+  const created = await api.post("/campaigns", {
+    influencer_name: "Audience Creator", platform: "Instagram", category: "Beauty", services: "Korean Mani Pedi",
+    influencer_email: "audience@example.com",
+    audience_age_distribution: { "35-44": "9.4", "18-24": 44.7, "25-34": 35.1, "45-54": "" }, // order and blanks tidied
+    audience_city_distribution: [{ city: "  Mumbai ", pct: 16.4 }, { city: "Pune", pct: 26 }, { city: "", pct: "" }],
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.influencer_email, "audience@example.com");
+  assert.deepEqual(created.body.audience_age_distribution, { "18-24": 44.7, "25-34": 35.1, "35-44": 9.4 });
+  assert.deepEqual(Object.keys(created.body.audience_age_distribution), ["18-24", "25-34", "35-44"]);
+  assert.deepEqual(created.body.audience_city_distribution, [{ city: "Pune", pct: 26 }, { city: "Mumbai", pct: 16.4 }]); // biggest first
+  const id = created.body.id;
+  const stored = server.db.raw.prepare("SELECT audience_age_distribution, audience_city_distribution FROM influencer_campaigns WHERE id = ?").get(id);
+  assert.deepEqual(JSON.parse(stored.audience_city_distribution), created.body.audience_city_distribution);
+
+  // a campaign with nothing entered reads as {} / []
+  assert.deepEqual((await api.get("/campaigns")).body.find((c) => c.id === 1002).audience_city_distribution, []);
+
+  for (const [body, message] of [
+    [{ audience_age_distribution: { "18-24": 60, "25-34": 50 } }, /more than 100%/],
+    [{ audience_age_distribution: { "20-30": 10 } }, /not an age group/],
+    [{ audience_age_distribution: { "18-24": 120 } }, /between 0 and 100/],
+    [{ audience_city_distribution: [{ city: "Pune", pct: 10 }, { city: "pune", pct: 5 }] }, /listed twice/],
+    [{ audience_city_distribution: [{ city: "Pune", pct: "" }] }, /enter a %/],
+    [{ audience_city_distribution: ["A", "B", "C", "D", "E", "F"].map((city) => ({ city, pct: 1 })) }, /at most 5/],
+    [{ influencer_email: "not-an-email" }, /valid email/],
+  ]) {
+    const res = await api.patch(`/campaigns/${id}`, body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.match(res.body.error.message, message);
+  }
+
+  const cleared = await api.patch(`/campaigns/${id}`, { audience_age_distribution: null, audience_city_distribution: [] });
+  assert.equal(cleared.status, 200);
+  assert.deepEqual(cleared.body.audience_age_distribution, {});
+  assert.deepEqual(cleared.body.audience_city_distribution, []);
+  assert.equal(server.db.raw.prepare("SELECT audience_city_distribution FROM influencer_campaigns WHERE id = ?").get(id).audience_city_distribution, null);
+});
+
+test("First Cost (Quote): saved as JSON without CPV, checked, and cleared with null", async () => {
+  const api = as("admin");
+  const created = await api.post("/campaigns", {
+    influencer_name: "Quote Creator", platform: "Instagram", category: "Beauty", services: "Korean Mani Pedi",
+    quoted_cost_breakdown: { items: [
+      { deliverable: " YT dedicated ", cost: 80000, views: 85000, cpv: 0.94 }, // cpv is not stored
+      { deliverable: "YT Shorts", cost: "30000", views: "" },
+      { deliverable: "", cost: "", views: "" },                                // empty form row
+    ] },
+  });
+  assert.equal(created.status, 201);
+  assert.deepEqual(created.body.quoted_cost_breakdown, { items: [
+    { deliverable: "YT dedicated", cost: 80000, views: 85000 },
+    { deliverable: "YT Shorts", cost: 30000, views: null },
+  ] });
+  assert.equal(created.body.influencer_fee, null); // the final fees are not part of the quote
+  const id = created.body.id;
+  assert.deepEqual((await api.get("/campaigns")).body.find((c) => c.id === 1002).quoted_cost_breakdown, { items: [] });
+
+  for (const [items, message] of [
+    [[{ deliverable: "", cost: 100 }], /choose a deliverable/],
+    [[{ deliverable: "Insta reel", cost: "" }], /enter the cost/],
+    [[{ deliverable: "Insta reel", cost: -5 }], /cannot be negative/],
+    [[{ deliverable: "Insta reel", cost: 100, views: 10.5 }], /whole number/],
+    [Array.from({ length: 11 }, () => ({ deliverable: "Insta reel", cost: 1 })), /at most 10/],
+  ]) {
+    const res = await api.patch(`/campaigns/${id}`, { quoted_cost_breakdown: { items } });
+    assert.equal(res.status, 400, JSON.stringify(items));
+    assert.match(res.body.error.message, message);
+  }
+
+  const cleared = await api.patch(`/campaigns/${id}`, { quoted_cost_breakdown: null });
+  assert.equal(cleared.status, 200);
+  assert.deepEqual(cleared.body.quoted_cost_breakdown, { items: [] });
 });
 
 test("POST /campaigns: POC = signed-in user, every status Pending with a matching first history row", async () => {
   const { status, body } = await as("admin").post("/campaigns", {
-    influencer_name: "New Creator", platform: "Instagram", gender: "Female", category: "Beauty", services: "Korean Mani Pedi",
-    agency_source: "blue jelly", live_date: "2026-12-01", influencer_fee: 1000, agency_fee: 200, poc: "someone else",
+    influencer_name: "New Creator", platform: "Instagram", influencer_gender: "Female", category: "Beauty", services: "Korean Mani Pedi",
+    agency_source: "blue jelly", influencer_fee: 1000, agency_fee: 200, poc: "someone else",
     approval_status: "Approved", // ignored: statuses are owned by the server
   });
   assert.equal(status, 201);
   assert.equal(body.poc, "Workspace Admin");
   assert.equal(body.agency_source, "Blue Jelly");
   assert.equal(body.coupon_end_date, ""); // never filled automatically
-  assert.equal(body.total_cost, 1200);
+  assert.equal(body.total_cost, 1200); // the fees went onto Post 1; the campaign shows their totals
+  assert.equal(body.posts[0].influencer_fee, 1000);
+  assert.equal(body.posts[0].post_status, "Pending");
   assert.ok(!("campaign_status" in body), "campaign_status was removed (Locked = approval Approved)");
+  assert.equal(body.approval_stage, "Pending");
   assert.equal(body.approval_status, "Pending");
   assert.deepEqual(body.approval_history.map((h) => [h.status, h.user]), [["Pending", "Workspace Admin"]]);
   assert.deepEqual(body.ad_videos, []); // added by the influencer lead after approval
@@ -129,7 +220,34 @@ test("POST /campaigns: validation errors", async () => {
   assert.equal((await api.post("/campaigns", { influencer_name: "X", agency_source: "Nobody Media" })).status, 400);
   assert.equal((await api.post("/campaigns", { influencer_name: "X", category: "Beauty", services: "" })).status, 400);
   // NAINAXO100 is used by campaign 1001 until 2026-02-04
-  assert.equal((await api.post("/campaigns", { influencer_name: "X", coupon_code: "NAINAXO100", live_date: "2026-01-20" })).status, 409);
+  const x = await api.post("/campaigns", { influencer_name: "X" });
+  makeLive(x.body.id);
+  assert.equal((await api.patch(`/campaigns/${x.body.id}`, { coupon_code: "NAINAXO100", live_date: "2026-01-20" })).status, 409);
+});
+
+test("Live date and Video link are entered when a post goes live; then they can be corrected, never cleared", async () => {
+  const api = as("admin");
+  const onCreate = await api.post("/campaigns", { influencer_name: "Live Rule", live_date: "2026-03-01" });
+  assert.equal(onCreate.status, 400); // a new post is Pending
+  assert.match(onCreate.body.error.message, /Live date can be entered once the draft is approved/);
+
+  const { body } = await api.post("/campaigns", { influencer_name: "Live Rule", posts: [{ platform: "Instagram" }, { platform: "YouTube" }] });
+  const [p1, p2] = body.posts;
+  const withLive = (post, values) => ({ posts: [{ ...p1, ...(post === 1 ? values : {}) }, { ...p2, ...(post === 2 ? values : {}) }] });
+  assert.equal((await api.patch(`/campaigns/${body.id}`, withLive(2, { video_link: "https://ig/x" }))).status, 400);
+  assert.equal((await api.patch(`/campaigns/${body.id}`, withLive(1, { live_date: "2026-03-01" }))).status, 400);
+  assert.equal((await api.patch(`/campaigns/${body.id}`, { influencer_city: "Pune", ...withLive(0, {}) })).status, 200); // other fields still editable
+
+  makeLive(body.id);
+  let res = await api.patch(`/campaigns/${body.id}`, withLive(2, { live_date: "2026-03-05", video_link: "https://yt/x" }));
+  assert.equal(res.status, 200);
+  assert.equal(res.body.posts[1].live_date, "2026-03-05");
+  res = await api.patch(`/campaigns/${body.id}`, { posts: res.body.posts.map((p, i) => (i === 1 ? { ...p, video_link: "" } : p)) });
+  assert.equal(res.status, 400);
+  assert.match(res.body.error.message, /cannot be cleared/);
+  res = await api.patch(`/campaigns/${body.id}`, { posts: [p1] }); // removing a live post
+  assert.equal(res.status, 400);
+  assert.match(res.body.error.message, /live post cannot be removed/);
 });
 
 test("a coupon code needs a Live Date (create and edit)", async () => {
@@ -138,24 +256,32 @@ test("a coupon code needs a Live Date (create and edit)", async () => {
   assert.equal(noLiveDate.status, 400);
   assert.equal(noLiveDate.body.error.message, "Live Date is required when a Coupon Code is entered.");
 
-  const created = await api.post("/campaigns", { influencer_name: "Coupon Test", coupon_code: "CPNTEST1", live_date: "2026-03-01" });
-  assert.equal(created.status, 201);
+  const created = await api.post("/campaigns", { influencer_name: "Coupon Test" });
   const id = created.body.id;
-  // Edit: clearing Live Date while the saved coupon stays → 400; clearing both → fine.
+  makeLive(id); // a Live Date can be entered only once the campaign is Live
+  assert.equal((await api.patch(`/campaigns/${id}`, { coupon_code: "CPNTEST1", live_date: "2026-03-01" })).status, 200);
+  // Edit: a live post's Live Date cannot be cleared.
   assert.equal((await api.patch(`/campaigns/${id}`, { live_date: "" })).status, 400);
-  assert.equal((await api.patch(`/campaigns/${id}`, { live_date: "", coupon_code: "" })).status, 200);
   // Edit: adding a coupon to a campaign without Live Date → 400.
-  assert.equal((await api.patch(`/campaigns/${id}`, { coupon_code: "CPNTEST2" })).status, 400);
+  const noLive = (await api.post("/campaigns", { influencer_name: "Coupon Test 2" })).body.id;
+  const res = await api.patch(`/campaigns/${noLive}`, { coupon_code: "CPNTEST2" });
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error.message, "Live Date is required when a Coupon Code is entered.");
   // Coupon End Date cannot be before Live Date.
   assert.equal((await api.patch(`/campaigns/${id}`, { live_date: "2026-03-01", coupon_end_date: "2026-02-01" })).status, 400);
 });
 
 test("a coupon code can be reused once the earlier campaign's coupon has ended", async () => {
   const api = as("admin");
-  const create = (live_date, coupon_code = "REUSE1") => api.post("/campaigns", { influencer_name: "Reuse Test", coupon_code, live_date });
+  // A new campaign, made Live, then given its coupon and Live Date (only a Live campaign can have a Live Date).
+  const create = async (live_date, coupon_code = "REUSE1") => {
+    const { body } = await api.post("/campaigns", { influencer_name: "Reuse Test" });
+    makeLive(body.id);
+    return api.patch(`/campaigns/${body.id}`, { coupon_code, live_date });
+  };
 
   const first = await create("2026-05-01"); // Coupon End Date blank = still running
-  assert.equal(first.status, 201);
+  assert.equal(first.status, 200);
 
   let res = await create("2026-07-01");
   assert.equal(res.status, 409);
@@ -167,7 +293,7 @@ test("a coupon code can be reused once the earlier campaign's coupon has ended",
   assert.match(res.body.error.message, /until 2026-06-30/);
 
   const second = await create("2026-07-01");
-  assert.equal(second.status, 201);
+  assert.equal(second.status, 200);
   assert.equal((await create("2026-07-10", "reuse1")).status, 409); // capital/small letters ignored; second is open
 
   // The earlier campaign cannot be reopened past the later one's Live Date.
@@ -196,75 +322,182 @@ test("a coupon code can be reused once the earlier campaign's coupon has ended",
 test("PATCH /campaigns/:id edits fields but never workflow statuses", async () => {
   const api = as("admin");
   const before = (await api.get("/campaigns")).body.find((x) => x.id === 1002);
-  const res = await api.patch("/campaigns/1002", { ...before, city: "Pune", approval_status: "Approved", approval_history: [] });
+  const res = await api.patch("/campaigns/1002", { ...before, influencer_city: "Pune", approval_status: "Approved", approval_history: [] });
   assert.equal(res.status, 200);
-  assert.equal(res.body.city, "Pune");
+  assert.equal(res.body.influencer_city, "Pune");
   assert.equal(res.body.approval_status, before.approval_status);
   assert.equal(res.body.approval_history.length, before.approval_history.length);
   assert.equal(res.body.modified_by, "Workspace Admin");
-  assert.equal((await api.patch("/campaigns/9999", { city: "X" })).status, 404);
+  assert.equal((await api.patch("/campaigns/9999", { influencer_city: "X" })).status, 404);
 });
 
-test("activities follow the workflow rules and keep status = last history row", async () => {
-  const created = (await as("admin").post("/campaigns", { influencer_name: "Flow Test" })).body;
-  const path = `/campaigns/${created.id}/activities`;
+// One approval step on a campaign.
+const approvalStep = (who, id, status, extra = {}) =>
+  as(who).post(`/campaigns/${id}/activities`, { workflow: "approval", status, comment: "x", ...extra });
+const leadUserId = async () => (await as("admin").get("/users/roles")).body.find((u) => u.name === "Influencer Lead").user_id;
+// Sends the campaign for approval (with what the stage needs) and has the lead approve it.
+async function approveStage(id, extra = {}) {
+  const sent = await approvalStep("admin", id, "Sent for approval", { sent_to: await leadUserId(), ...extra });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  const approved = await approvalStep("lead", id, "Approved");
+  assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  return approved.body;
+}
+// Walks a campaign through every stage: Soft Approval, Negotiation (fees), Scripting, Shoot & Draft (draft link).
+async function approveAllStages(id) {
+  await approveStage(id); // Pending → Soft Approval · Sent → Negotiation · Pending
+  const posts = (await as("admin").get("/campaigns")).body.find((c) => c.id === id).posts;
+  await approveStage(id, { post_fees: posts.map((p) => ({ post_id: p.id, influencer_fee: 1000 })) });
+  await approveStage(id, { script_link: "https://docs/script" });
+  return approveStage(id, { draft_link: "https://drive/draft" });
+}
 
-  // Influencer lead cannot act on "Pending" (that stage belongs to the influencer) → 403
-  assert.equal((await as("lead").post(path, { workflow: "approval", status: "Sent for approval", comment: "x" })).status, 403);
-  // Comment is required → 400
-  assert.equal((await as("admin").post(path, { workflow: "approval", status: "Sent for approval", comment: " " })).status, 400);
+test("approval walks the stages: POC sends, lead approves (next stage) or sends back; each step is a history row", async () => {
+  const created = (await as("admin").post("/campaigns", { influencer_name: "Flow Test", posts: [{ platform: "Instagram" }, { platform: "YouTube" }] })).body;
+  const id = created.id;
 
-  const leadId = (await as("admin").get("/users/roles")).body.find((u) => u.name === "Influencer Lead").user_id;
-  let res = await as("admin").post(path, { workflow: "approval", status: "Sent for approval", comment: "Please review", sent_to: leadId });
+  // Influencer lead cannot send (the POC's turn) → 403; comment is required → 400
+  assert.equal((await approvalStep("lead", id, "Sent for approval")).status, 403);
+  assert.equal((await approvalStep("admin", id, "Sent for approval", { comment: " ", sent_to: await leadUserId() })).status, 400);
+
+  let res = await approvalStep("admin", id, "Sent for approval", { comment: "Is this profile ok?", sent_to: await leadUserId() });
   assert.equal(res.status, 200);
-  res = await as("lead").post(path, { workflow: "approval", status: "Approved", comment: "Looks good" });
-  assert.equal(res.status, 200);
-  assert.equal(res.body.approval_status, "Approved");
-  assert.deepEqual(res.body.approval_history.map((e) => e.status), ["Pending", "Sent for approval", "Approved"]);
+  assert.deepEqual([res.body.approval_stage, res.body.approval_status], ["Soft Approval", "Sent for approval"]);
+  res = await approvalStep("lead", id, "Approved", { comment: "Looks good" });
+  assert.deepEqual([res.body.approval_stage, res.body.approval_status], ["Negotiation", "Pending"]);
+  assert.deepEqual(res.body.approval_history.map((e) => [e.stage, e.status]),
+    [["Pending", "Pending"], ["Soft Approval", "Sent for approval"], ["Soft Approval", "Approved"]]);
   assert.equal(res.body.approval_history.at(-1).user, "Influencer Lead");
   assert.equal(res.body.approval_history.at(-1).comment, "Looks good");
 
-  // Approved → Live: influencer role only; Live date + Video link are required and travel with the step
-  assert.equal((await as("lead").post(path, { workflow: "approval", status: "Live", comment: "x" })).status, 403);
-  res = await as("admin").post(path, { workflow: "approval", status: "Live", comment: "Posted" });
+  // Negotiation: every post needs its influencer fee, sent with the step
+  const [p1, p2] = res.body.posts;
+  res = await approvalStep("admin", id, "Sent for approval", { sent_to: await leadUserId(), post_fees: [{ post_id: p1.id, influencer_fee: 30000 }] });
   assert.equal(res.status, 400);
-  assert.match(res.body.error.message, /Live date is required/);
-  res = await as("admin").post(path, { workflow: "approval", status: "Live", comment: "Posted", live_date: "2026-12-01" });
-  assert.equal(res.status, 400);
-  assert.match(res.body.error.message, /Video link is required/);
-  res = await as("admin").post(path, { workflow: "approval", status: "Live", comment: "Posted", live_date: "1 Dec", video_link: "https://ig/x" });
-  assert.equal(res.status, 400); // bad date
-  assert.equal((await as("admin").get("/campaigns")).body.find((c) => c.id === created.id).approval_status, "Approved"); // nothing saved
-  res = await as("admin").post(path, { workflow: "approval", status: "Live", comment: "Posted", live_date: "2026-12-01", video_link: " https://ig/x " });
+  assert.match(res.body.error.message, /Post 2: Influencer fee is required/);
+  const fees = [{ post_id: p1.id, influencer_fee: 30000, agency_fee: 3000 }, { post_id: p2.id, influencer_fee: 10000, other_cost: 500 }];
+  res = await approvalStep("admin", id, "Sent for approval", { sent_to: await leadUserId(), post_fees: fees });
   assert.equal(res.status, 200);
-  assert.equal(res.body.approval_status, "Live");
-  assert.equal(res.body.live_date, "2026-12-01");
-  assert.equal(res.body.coupon_end_date, ""); // going Live does not set a Coupon End Date
-  assert.equal(res.body.video_link, "https://ig/x");
-  assert.deepEqual(res.body.approval_history.map((e) => e.status), ["Pending", "Sent for approval", "Approved", "Live"]);
-  // Live is final
-  assert.equal((await as("admin").post(path, { workflow: "approval", status: "Dropped", comment: "x" })).status, 403);
-  // Approved → Dropped (sample campaign 1004 is Approved): the influencer lead and admin can, an editor cannot
-  assert.equal((await as("editor").post("/campaigns/1004/activities", { workflow: "approval", status: "Dropped", comment: "x" })).status, 403);
-  res = await as("lead").post("/campaigns/1004/activities", { workflow: "approval", status: "Dropped", comment: "Influencer backed out" });
+  assert.equal(res.body.influencer_fee, 40000); // campaign totals = sum of its posts
+  assert.equal(res.body.total_cost, 43500);
+  assert.equal(res.body.approval_history.at(-1).details.post_fees.length, 2);
+  // fees are locked while it is with the lead; admin can always edit
+  const changedFees = res.body.posts.map((p) => ({ ...p, influencer_fee: 1 }));
+  assert.equal((await as("lead").patch(`/campaigns/${id}`, { posts: changedFees })).status, 400);
+  assert.equal((await as("admin").patch(`/campaigns/${id}`, { posts: changedFees })).status, 200);
+  res = await approvalStep("lead", id, "Changes Requested", { comment: "Too high" });
+  assert.deepEqual([res.body.approval_stage, res.body.approval_status], ["Negotiation", "Changes Requested"]);
+  res = await approvalStep("admin", id, "Sent for approval", { sent_to: await leadUserId(), post_fees: fees });
   assert.equal(res.status, 200);
-  assert.equal(res.body.approval_status, "Dropped");
+  res = await approvalStep("lead", id, "Approved");
+  assert.deepEqual([res.body.approval_stage, res.body.approval_status], ["Service Aligned & Scripting", "Pending"]);
+  // nothing for the lead to approve until the POC sends it
+  assert.equal((await approvalStep("lead", id, "Approved")).status, 403);
 
-  // Editor / perf steps are not campaign steps any more
-  assert.equal((await as("admin").post(path, { workflow: "editor", status: "WIP", comment: "x" })).status, 400);
+  // Scripting (link optional) → Shoot Aligned & Draft (draft link required) → Approved, the last stage
+  res = await approvalStep("admin", id, "Sent for approval", { sent_to: await leadUserId(), script_link: "https://docs/s" });
+  assert.equal(res.body.script_link, "https://docs/s");
+  res = await approvalStep("lead", id, "Approved");
+  assert.deepEqual([res.body.approval_stage, res.body.approval_status], ["Shoot Aligned & Draft", "Pending"]);
+  res = await approvalStep("admin", id, "Sent for approval", { sent_to: await leadUserId() });
+  assert.equal(res.status, 400);
+  assert.match(res.body.error.message, /Draft link is required/);
+  await approvalStep("admin", id, "Sent for approval", { sent_to: await leadUserId(), draft_link: "https://drive/d" });
+  res = await approvalStep("lead", id, "Approved");
+  assert.deepEqual([res.body.approval_stage, res.body.approval_status], ["Shoot Aligned & Draft", "Approved"]);
+  assert.equal(res.body.draft_link, "https://drive/d");
+  // the approved fees cannot change any more (only admin can)
+  const lead = await as("lead").patch(`/campaigns/${id}`, { posts: res.body.posts.map((p) => ({ ...p, agency_fee: 1 })) });
+  assert.equal(lead.status, 400);
+  assert.match(lead.body.error.message, /fees can be changed only/);
+
+  // Ad Video Status steps are not campaign steps
+  assert.equal((await as("admin").post(`/campaigns/${id}/activities`, { workflow: "video", status: "WIP", comment: "x" })).status, 400);
 });
 
-// A new campaign approved by the influencer lead.
+test("posts go live one by one once the draft is approved; the lead drops and revives them", async () => {
+  const { body: created } = await as("admin").post("/campaigns", { influencer_name: "Posts Live", posts: [{ platform: "Instagram" }, { platform: "YouTube" }, { platform: "Others" }] });
+  const [p1, p2, p3] = created.posts;
+  const postStep = (who, post, status, extra = {}) => as(who).post(`/posts/${post.id}/activities`, { status, comment: "x", ...extra });
+
+  let res = await postStep("admin", p1, "Live", { live_date: "2026-12-01", video_link: "https://ig/1" });
+  assert.equal(res.status, 400);
+  assert.match(res.body.error.message, /draft is approved/);
+  await approveAllStages(created.id);
+
+  assert.equal((await postStep("lead", p1, "Live", { live_date: "2026-12-01", video_link: "https://ig/1" })).status, 403); // the POC's step
+  res = await postStep("admin", p1, "Live", { video_link: "https://ig/1" });
+  assert.equal(res.status, 400);
+  assert.match(res.body.error.message, /Live date is required/);
+  res = await postStep("admin", p1, "Live", { live_date: "2026-12-01", video_link: " https://ig/1 " });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.posts[0].post_status, "Live");
+  assert.equal(res.body.posts[0].video_link, "https://ig/1");
+  assert.equal(res.body.live_date, "2026-12-01"); // the campaign's live date = its earliest post
+  assert.deepEqual([res.body.posts_live, res.body.posts_total], [1, 3]);
+  const row = res.body.approval_history.at(-1);
+  assert.deepEqual([row.status, row.post_id, row.details.post_no], ["Live", p1.id, 1]);
+  assert.equal(res.body.approval_status, "Approved"); // a post step is not a campaign step
+
+  // Live is final; a campaign with a live post cannot be dropped
+  assert.equal((await postStep("admin", p1, "Dropped")).status, 403);
+  assert.equal((await approvalStep("lead", created.id, "Dropped")).status, 403);
+  // Drop / revive a post: the lead only; a dropped post is left out of the counts and totals
+  assert.equal((await postStep("admin", p3, "Dropped", { comment: "x" })).status, 200); // admin can do everything
+  res = await postStep("lead", p3, "Pending");
+  assert.equal(res.status, 200);
+  res = await postStep("lead", p3, "Dropped");
+  assert.deepEqual([res.body.posts_live, res.body.posts_total], [1, 2]);
+  assert.equal(res.body.influencer_fee, 2000);
+  res = await postStep("admin", p2, "Live", { live_date: "2026-11-25", video_link: "https://yt/2" });
+  assert.deepEqual([res.body.posts_live, res.body.posts_total], [2, 2]);
+  assert.equal(res.body.live_date, "2026-11-25");
+  assert.equal((await as("admin").post("/posts/999999/activities", { status: "Live", comment: "x" })).status, 404);
+});
+
+test("Edit Campaign: once the draft is approved, entering both Live date and Video link makes a post Live", async () => {
+  const id = await approvedCampaign("Edit Go Live");
+  const { posts } = (await as("admin").get("/campaigns")).body.find((c) => c.id === id);
+  const save = (values) => as("admin").patch(`/campaigns/${id}`, { posts: [{ ...posts[0], ...values }] });
+  let res = await save({ live_date: "2026-12-01" });
+  assert.equal(res.status, 400);
+  assert.match(res.body.error.message, /enter both Live date and Video link/);
+  res = await save({ live_date: "2026-12-01", video_link: "https://ig/x" });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.posts[0].post_status, "Live");
+  assert.equal(res.body.live_date, "2026-12-01");
+});
+
+test("drop and revive a campaign: the lead only, at the same stage", async () => {
+  // sample campaign 1004 was Approved in the old flow → Negotiation · Pending
+  const before = (await as("admin").get("/campaigns")).body.find((c) => c.id === 1004);
+  assert.deepEqual([before.approval_stage, before.approval_status], ["Negotiation", "Pending"]);
+  assert.equal((await approvalStep("editor", 1004, "Dropped")).status, 403);
+  let res = await approvalStep("lead", 1004, "Dropped", { comment: "Influencer backed out" });
+  assert.equal(res.status, 200);
+  assert.deepEqual([res.body.approval_stage, res.body.approval_status], ["Negotiation", "Dropped"]);
+  // Dropped → Changes Requested (revive) at the same stage; never Dropped again
+  assert.equal((await approvalStep("editor", 1004, "Changes Requested")).status, 403);
+  assert.equal((await approvalStep("lead", 1004, "Dropped")).status, 403);
+  assert.equal((await approvalStep("lead", 1004, "Pending")).status, 403);
+  res = await approvalStep("lead", 1004, "Changes Requested", { comment: "Back on" });
+  assert.equal(res.status, 200);
+  assert.deepEqual([res.body.approval_stage, res.body.approval_status], ["Negotiation", "Changes Requested"]);
+  // the revived campaign goes through approval again
+  const posts = res.body.posts.filter((p) => p.post_status !== "Dropped");
+  const approved = await approveStage(1004, { post_fees: posts.map((p) => ({ post_id: p.id, influencer_fee: p.influencer_fee ?? 500 })) });
+  assert.deepEqual([approved.approval_stage, approved.approval_status], ["Service Aligned & Scripting", "Pending"]);
+});
+
+// A new campaign whose draft is approved (every stage approved).
 async function approvedCampaign(name) {
-  const id = (await as("admin").post("/campaigns", { influencer_name: name, date: "2026-11-01" })).body.id;
-  const leadId = (await as("admin").get("/users/roles")).body.find((u) => u.name === "Influencer Lead").user_id;
-  await as("admin").post(`/campaigns/${id}/activities`, { workflow: "approval", status: "Sent for approval", comment: "x", sent_to: leadId });
-  assert.equal((await as("lead").post(`/campaigns/${id}/activities`, { workflow: "approval", status: "Approved", comment: "x" })).status, 200);
+  const id = (await as("admin").post("/campaigns", { influencer_name: name, date: "2026-11-01", posts: [{ platform: "Instagram" }] })).body.id;
+  await approveAllStages(id);
   return id;
 }
 const userId = async (name) => (await as("admin").get("/users/roles")).body.find((u) => u.name === name).user_id;
 
-test("ad videos: added by the lead after approval, own editor, own editor and perf workflow", async () => {
+test("ad videos: added by the lead after approval, Perf cut with its editor or Direct with its Meta Ads Code", async () => {
   const pending = (await as("admin").post("/campaigns", { influencer_name: "Not Approved" })).body.id;
   assert.equal((await as("lead").post(`/campaigns/${pending}/ad-videos`, {})).status, 400);
 
@@ -273,40 +506,92 @@ test("ad videos: added by the lead after approval, own editor, own editor and pe
   const priya = await userId("Priya Mehta");
   assert.equal((await as("editor").post(listPath, {})).status, 403);
   assert.equal((await as("lead").post(listPath, { editor_id: await userId("Perf Team") })).status, 400);
+  assert.equal((await as("lead").post(listPath, {})).status, 400); // a perf cut needs its editor
+  assert.equal((await as("lead").post(listPath, { video_type: "reel", editor_id: priya })).status, 400);
+  assert.equal((await as("lead").post(listPath, { video_type: "direct" })).status, 400); // a Direct video needs its Meta Ads Code
   const one = (await as("lead").post(listPath, { note: "15 sec", editor_id: priya })).body;
-  const two = (await as("lead").post(listPath, { editor_id: await userId("Karan Verma") })).body;
-  const three = (await as("lead").post(listPath, {})).body;
+  const two = (await as("lead").post(listPath, { video_type: "perf_cut", editor_id: await userId("Karan Verma") })).body;
+  const three = (await as("lead").post(listPath, { video_type: "direct", meta_ads_code: "IG-CODE-1", editor_id: priya })).body;
+  assert.equal((await as("lead").post(listPath, { video_type: "direct", meta_ads_code: "ig-code-1" })).status, 400); // code used
   assert.deepEqual([one, two, three].map((v) => v.video_no), [1, 2, 3]);
-  assert.equal(one.ads_name, `FlowVideos_${campaignId}_AV1`);
-  const step = (who, video, body) => as(who).post(`/ad-videos/${video.id}/activities`, { comment: "x", ...body });
+  assert.deepEqual([one, two, three].map((v) => v.video_type), ["perf_cut", "perf_cut", "direct"]);
+  assert.deepEqual([one, two, three].map((v) => v.video_status), ["Pending", "Pending", "Sent for performance"]);
+  assert.equal(three.editor_assigned_to, ""); // a Direct video never has an editor
+  assert.equal(three.meta_ads_code, "IG-CODE-1");
+  assert.equal(one.meta_ads_name, ""); // blank until the perf team enters the Meta Ads Name
+  const step = (who, video, body) => as(who).post(`/ad-videos/${video.id}/activities`, { workflow: "video", comment: "x", ...body });
 
-  // only the assigned editor; a video without an editor cannot move
-  assert.equal((await step("editor", two, { workflow: "editor", status: "WIP" })).status, 403);
-  assert.equal((await step("admin", three, { workflow: "editor", status: "WIP" })).status, 403);
-  assert.equal((await step("perf", one, { workflow: "perf", status: "Live", per_live_date: "2026-12-05" })).status, 403);
+  // only the assigned editor; a video without an editor cannot move; the perf team waits for "Sent for performance"
+  assert.equal((await step("editor", two, { status: "WIP" })).status, 403);
+  assert.equal((await step("admin", three, { status: "WIP" })).status, 403);
+  assert.equal((await step("perf", one, { status: "Live", per_live_date: "2026-12-05" })).status, 403);
+  assert.equal((await step("editor", one, { workflow: "perf", status: "WIP" })).status, 400); // one workflow only
+  assert.equal((await step("editor", one, { status: "Dropped" })).status, 403); // only the influencer lead drops
 
-  assert.equal((await step("editor", one, { workflow: "editor", status: "WIP" })).body.editor_status, "WIP");
+  assert.equal((await step("editor", one, { status: "WIP" })).body.video_status, "WIP");
   const lead = await userId("Influencer Lead");
-  const send = { workflow: "editor", status: "Sent for approval", sent_to: lead };
-  assert.equal((await step("editor", one, send)).status, 400); // output URL required
-  assert.equal((await step("editor", one, { ...send, sent_to: priya, editor_output_url: "https://drive/x" })).status, 400); // an editor cannot review
-  assert.equal((await step("editor", one, { ...send, editor_output_url: "https://drive/x" })).body.editor_approval_sent_to, "Influencer Lead");
-  assert.equal((await step("editorLead", one, { workflow: "editor", status: "Closed" })).status, 403); // only the influencer lead approves
-  let res = await step("lead", one, { workflow: "editor", status: "Closed", sent_to: priya });
-  assert.equal(res.body.editor_approval_sent_to, "Influencer Lead"); // other stages ignore sent_to
-  assert.equal(res.body.editor_status_history.at(-1).sent_to, "");
-  assert.equal(res.body.perf_team_status, "Pending");
-  assert.deepEqual(res.body.perf_team_history.map((h) => h.status), ["Pending"]);
-  assert.equal((await as("lead").patch(`/ad-videos/${one.id}`, { note: "late" })).status, 400); // Closed
+  const send = { status: "Sent for approval", sent_to: lead, editor_output_url: "https://drive/x" };
+  assert.equal((await step("editor", one, { ...send, editor_output_url: " " })).status, 400); // output URL required
+  assert.equal((await step("editor", one, { ...send, sent_to: priya })).status, 400); // an editor cannot review
+  let res = await step("editor", one, send);
+  // the editor can change the output link until Live; the perf team never can
+  const editAdsDetails = (who, video, values) => as(who).patch(`/ad-videos/${video.id}/ads`, values);
+  assert.equal((await editAdsDetails("editor", one, { editor_output_url: "" })).status, 400); // cannot be cleared now
+  assert.equal((await editAdsDetails("perf", one, { editor_output_url: "https://drive/perf" })).status, 403);
+  assert.equal((await editAdsDetails("editor", one, { meta_ads_name: "Not mine" })).status, 403);
+  res = await editAdsDetails("editor", one, { editor_output_url: "https://drive/x2" });
+  assert.equal(res.body.editor_output_url, "https://drive/x2");
+  assert.equal(res.body.video_status, "Sent for approval"); // the status stays
+  assert.match(res.body.video_status_history.at(-1).comment, /Editor Output URL: https:\/\/drive\/x → https:\/\/drive\/x2/);
+  res = await editAdsDetails("lead", one, { editor_output_url: "https://drive/x" });
+  assert.equal(res.body.video_status, "Sent for approval");
+  assert.equal(res.body.editor_approval_sent_to, "Influencer Lead");
+  assert.equal(res.body.editor_output_url, "https://drive/x");
+  assert.equal(res.body.meta_ads_code, ""); // a perf cut has no Meta Ads Code
 
-  assert.equal((await step("perf", one, { workflow: "perf", status: "Live" })).status, 400); // live date required
-  assert.equal((await step("perf", one, { workflow: "perf", status: "Live", per_live_date: "5 Dec" })).status, 400);
-  res = await step("perf", one, { workflow: "perf", status: "Live", per_live_date: "2026-12-05", ads_name: "ignored" });
-  assert.equal(res.body.ads_name, one.ads_name);
-  assert.equal(res.body.perf_team_history.at(-1).ads_name, one.ads_name);
+  // the influencer lead approves or sends it back to the editor
+  assert.equal((await step("editorLead", one, { status: "Sent for performance" })).status, 403);
+  assert.equal((await step("lead", one, { status: "WIP" })).status, 403); // not straight back to WIP any more
+  assert.equal((await step("lead", one, { status: "Changes Requested" })).body.video_status, "Changes Requested");
+  assert.equal((await step("editor", one, { status: "WIP" })).status, 200);
+  assert.equal((await step("editor", one, send)).status, 200);
+  res = await step("lead", one, { status: "Sent for performance", sent_to: priya });
+  assert.equal(res.body.video_status, "Sent for performance");
+  assert.equal(res.body.editor_approval_sent_to, "Influencer Lead"); // other statuses ignore sent_to
+  assert.equal(res.body.video_status_history.at(-1).sent_to, "");
+  assert.equal((await as("lead").patch(`/ad-videos/${one.id}`, { note: "late" })).status, 400); // editing done
 
-  // "Editor Changed": influencer lead only, hands the video over and the new editor starts again
-  const change = { workflow: "editor", status: "Editor Changed", new_editor_id: priya };
+  // Ads details: perf team only, Meta Ads Name / Perf Live Date; nobody changes the Meta Ads Code there
+  assert.equal((await as("editor").patch(`/ad-videos/${one.id}/ads`, { meta_ads_name: "New" })).status, 403);
+  assert.equal((await as("perf").patch(`/ad-videos/${one.id}/ads`, { meta_ads_code: "OTHER" })).status, 403);
+  assert.equal((await step("perf", one, { status: "Live", per_live_date: "2026-12-05" })).status, 400); // a perf cut needs its Meta Ads Name
+  res = await as("perf").patch(`/ad-videos/${one.id}/ads`, { meta_ads_name: "Flow_AV1_Meta" });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.meta_ads_name, "Flow_AV1_Meta");
+  assert.equal(res.body.video_status, "Sent for performance");
+
+  // the perf team rejects → back to the editor
+  assert.equal((await step("perf", one, { status: "Rejected" })).body.video_status, "Rejected");
+  assert.equal((await step("perf", one, { status: "Live", per_live_date: "2026-12-05" })).status, 403);
+  assert.equal((await as("perf").patch(`/ad-videos/${one.id}/ads`, { meta_ads_name: "Again" })).status, 403);
+  assert.equal((await step("editor", one, { status: "WIP" })).status, 200);
+  assert.equal((await step("editor", one, send)).status, 200);
+  assert.equal((await step("lead", one, { status: "Sent for performance" })).status, 200);
+
+  assert.equal((await step("perf", one, { status: "Live" })).status, 400); // live date required
+  assert.equal((await step("perf", one, { status: "Live", per_live_date: "5 Dec" })).status, 400);
+  res = await step("perf", one, { status: "Live", per_live_date: "2026-12-05", meta_ads_name: "ignored" });
+  assert.equal(res.body.video_status, "Live");
+  assert.equal(res.body.per_live_date, "2026-12-05");
+  assert.equal(res.body.meta_ads_name, "Flow_AV1_Meta");
+  // Live is final, for the influencer lead and admin too
+  assert.equal((await step("lead", one, { status: "Dropped" })).status, 403);
+  assert.equal((await step("admin", one, { status: "Dropped" })).status, 403);
+
+  await step("admin", two, { status: "WIP" });
+
+  // "Editor Changed": influencer lead only, while the video is with the editor; the new editor starts again
+  const change = { status: "Editor Changed", new_editor_id: priya };
   const karan = await userId("Karan Verma");
   assert.equal((await as("lead").patch(`/ad-videos/${two.id}`, { editor_id: priya })).status, 400); // not through Edit
   for (const who of ["editor", "editorLead", "perf"]) assert.equal((await step(who, two, change)).status, 403);
@@ -314,28 +599,104 @@ test("ad videos: added by the lead after approval, own editor, own editor and pe
   assert.equal((await step("lead", two, { ...change, new_editor_id: "" })).status, 400);
   assert.equal((await step("lead", two, { ...change, new_editor_id: karan })).status, 400); // the same person
   assert.equal((await step("lead", two, { ...change, new_editor_id: await userId("Perf Team") })).status, 400);
-  assert.equal((await step("lead", one, change)).status, 403); // Closed
-  assert.equal((await step("lead", three, change)).status, 403); // nobody to replace yet
+  assert.equal((await step("lead", one, change)).status, 403); // Live
+  assert.equal((await step("lead", three, change)).status, 403); // Direct: no editor
 
-  // from every open stage, here Sent for approval: link and "Send to" are cleared, the lead cannot close it
-  await step("admin", two, { workflow: "editor", status: "WIP" });
-  await step("admin", two, { workflow: "editor", status: "Sent for approval", sent_to: lead, editor_output_url: "https://drive/old" });
+  await step("admin", two, { ...send, editor_output_url: "https://drive/old" });
+  assert.equal((await step("lead", two, change)).status, 403); // Sent for approval: with the lead, not the editor
+  assert.equal((await step("lead", two, { status: "Changes Requested" })).status, 200);
   res = await step("lead", two, change);
   assert.equal(res.status, 200);
-  assert.equal(res.body.editor_status, "Editor Changed");
+  assert.equal(res.body.video_status, "Editor Changed");
   assert.equal(res.body.editor_assigned_to, "Priya Mehta");
   assert.equal(res.body.editor_output_url, "");
   assert.equal(res.body.editor_approval_sent_to, "");
-  assert.equal(res.body.perf_team_status, null);
-  assert.equal(res.body.editor_status_history.at(-1).comment, "Karan Verma → Priya Mehta: x");
-  assert.ok(res.body.editor_status_history.some((h) => h.editor_output_url === "https://drive/old"));
-  assert.equal((await step("editorLead", two, { workflow: "editor", status: "Closed" })).status, 403);
-  assert.equal((await step("editor", two, { workflow: "editor", status: "Dropped" })).body.perf_team_status, null);
-  assert.equal((await step("admin", two, { workflow: "perf", status: "Live", per_live_date: "2026-12-05" })).status, 403);
+  assert.equal(res.body.video_status_history.at(-1).comment, "Karan Verma → Priya Mehta: x");
+  assert.ok(res.body.video_status_history.some((h) => h.editor_output_url === "https://drive/old"));
+  assert.equal((await step("editorLead", two, { status: "Sent for performance" })).status, 403);
+  // the influencer lead can drop a video at any status before Live
+  assert.equal((await step("lead", two, { status: "Dropped" })).body.video_status, "Dropped");
+  assert.equal((await step("admin", two, { status: "WIP" })).status, 403);
+  // Dropped → Changes Requested (revive, perf cut): influencer lead and admin only; back to the same editor
+  for (const who of ["editor", "editorLead", "perf"]) assert.equal((await step(who, two, { status: "Changes Requested" })).status, 403);
+  assert.equal((await step("lead", two, { status: "Dropped" })).status, 403);
+  res = await step("lead", two, { status: "Changes Requested", comment: "Back on" });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.video_status, "Changes Requested");
+  assert.equal(res.body.editor_assigned_to, "Priya Mehta");
+  assert.equal((await step("lead", two, { status: "Dropped" })).body.video_status, "Dropped"); // dropped again (counts below)
+
+  // Direct: the influencer lead can change the Meta Ads Code until Live (no email); the perf team never can
+  assert.equal((await editAdsDetails("perf", three, { meta_ads_code: "IG-PERF" })).status, 403);
+  assert.equal((await editAdsDetails("lead", three, { meta_ads_code: " " })).status, 400);
+  assert.equal((await editAdsDetails("lead", three, { meta_ads_code: "IG-CODE-1B" })).body.meta_ads_code, "IG-CODE-1B");
+  // Direct: Rejected goes back to the influencer lead, who fixes the Meta Ads Code and sends it again
+  assert.equal((await step("editor", three, { status: "WIP" })).status, 403);
+  assert.equal((await step("perf", three, { status: "Rejected" })).body.video_status, "Rejected");
+  assert.equal((await step("editor", three, { status: "WIP" })).status, 403);
+  assert.equal((await as("lead").patch(`/ad-videos/${three.id}`, { editor_id: priya })).status, 400);
+  assert.equal((await step("lead", three, { status: "Sent for performance", meta_ads_code: " " })).status, 400);
+  res = await step("lead", three, { status: "Sent for performance", meta_ads_code: "IG-CODE-2" });
+  assert.equal(res.body.video_status, "Sent for performance");
+  assert.equal(res.body.meta_ads_code, "IG-CODE-2");
+  assert.equal((await step("perf", three, { status: "Live", per_live_date: "2026-12-06" })).status, 400); // Meta Ads Name first
+  assert.equal((await editAdsDetails("perf", three, { meta_ads_name: "Flow_Direct_Meta" })).status, 200);
+  res = await step("perf", three, { status: "Live", per_live_date: "2026-12-06" });
+  assert.equal(res.body.video_status, "Live");
+  assert.equal((await editAdsDetails("lead", three, { meta_ads_code: "IG-CODE-3" })).status, 403); // locked once Live
+
+  // Direct: Dropped → Sent for performance (revive = sent again), with its Meta Ads Code
+  const four = (await as("lead").post(listPath, { video_type: "direct", meta_ads_code: "IG-CODE-4" })).body;
+  assert.equal((await step("lead", four, { status: "Dropped" })).body.video_status, "Dropped");
+  assert.equal((await step("perf", four, { status: "Sent for performance", meta_ads_code: "IG-CODE-4" })).status, 403);
+  assert.equal((await step("lead", four, { status: "Sent for performance", meta_ads_code: " " })).status, 400);
+  assert.equal((await step("lead", four, { status: "Sent for performance", meta_ads_code: "IG-CODE-2" })).status, 400); // used by three
+  res = await step("lead", four, { status: "Sent for performance", meta_ads_code: "IG-CODE-4" });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.video_status, "Sent for performance");
+  assert.equal((await step("lead", four, { status: "Dropped" })).body.video_status, "Dropped"); // dropped again (counts below)
 
   const campaign = (await as("admin").get(`/campaigns/${campaignId}`)).body;
-  assert.equal(campaign.ad_videos_ready, "1 of 2 ready");
-  assert.equal(campaign.ad_videos_live, "1 of 2 live");
+  assert.equal(campaign.ad_videos_ready, "2 of 2 ready"); // Dropped videos are left out
+  assert.equal(campaign.ad_videos_live, "2 of 2 live");
+});
+
+test("migrations 0018 + 0019: editor + perf status become one Ad Video Status with one history; old tables removed", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { applyMigrations } = await import("../src/db/migrations.js");
+  const fs = await import("node:fs");
+  const dir = new URL("../migrations/", import.meta.url);
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort().map((name) => ({ name, sql: fs.readFileSync(new URL(name, dir), "utf8") }));
+  const db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA foreign_keys = ON");
+  applyMigrations(db, files.filter((f) => f.name < "0018"));
+  db.exec("INSERT INTO influencer_campaigns (id, influencer_name, created_at, modified_at) VALUES (1, 'A', 't', 't')");
+  const video = db.prepare("INSERT INTO ad_videos (campaign_id, video_no, editor_status, perf_team_status, created_at, modified_at) VALUES (1, ?, ?, ?, 't', 't')");
+  const before = [["WIP", null], ["Closed", null], ["Closed", "Pending"], ["Closed", "Live"], ["Closed", "Rejected"], ["Dropped", null]];
+  before.forEach(([editor, perf], i) => video.run(i + 1, editor, perf));
+  const editorStep = db.prepare("INSERT INTO editor_status_history (campaign_id, ad_video_id, status, created_at, modified_at) VALUES (1, ?, ?, ?, ?)");
+  const perfStep = db.prepare("INSERT INTO perf_team_history (campaign_id, ad_video_id, status, per_live_date, created_at, modified_at) VALUES (1, ?, ?, ?, ?, ?)");
+  for (const id of [4, 5]) {
+    editorStep.run(id, "Pending", "t1", "t1");
+    editorStep.run(id, "Closed", "t2", "t2");
+    perfStep.run(id, "Pending", null, "t2", "t2"); // the automatic first perf row: not copied
+  }
+  perfStep.run(4, "Live", "2026-12-05", "t3", "t3");
+  perfStep.run(5, "Rejected", null, "t3", "t3");
+  perfStep.run(5, "Pending", null, "t4", "t4");
+  applyMigrations(db, files);
+
+  const statuses = db.prepare("SELECT video_status FROM ad_videos ORDER BY video_no").all().map((r) => r.video_status);
+  assert.deepEqual(statuses, ["WIP", "Sent for performance", "Sent for performance", "Live", "Rejected", "Dropped"]);
+  const history = (id) => db.prepare("SELECT status, per_live_date FROM ad_video_history WHERE ad_video_id = ? ORDER BY created_at, id").all(id)
+    .map((r) => (r.per_live_date ? `${r.status} ${r.per_live_date}` : r.status));
+  assert.deepEqual(history(4), ["Pending", "Sent for performance", "Live 2026-12-05"]);
+  assert.deepEqual(history(5), ["Pending", "Sent for performance", "Rejected", "Sent for performance"]);
+  const cols = db.prepare("PRAGMA table_info(ad_videos)").all().map((c) => c.name);
+  assert.ok(cols.includes("video_status") && !cols.includes("editor_status") && !cols.includes("perf_team_status"));
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((t) => t.name);
+  assert.ok(tables.includes("ad_video_history") && !tables.includes("editor_status_history") && !tables.includes("perf_team_history"));
+  migrate(db); // the legacy fixes run on every start: they must not fail now the old tables are gone
 });
 
 test("migration 0009: old editing data becomes Ad Video 1; 0010 removes the old columns", async () => {
@@ -355,7 +716,7 @@ test("migration 0009: old editing data becomes Ad Video 1; 0010 removes the old 
   add.run(3, "C Three", "", null, "Pending", ""); // nothing done: no ad video
   db.exec("INSERT INTO meta_ads_performance (campaign_id, spends, created_at, modified_at) VALUES (2, 10, 't', 't')");
   db.exec("INSERT INTO editor_status_history (campaign_id, status, created_at, modified_at) VALUES (1, 'Closed', 't', 't'), (3, 'Pending', 't', 't')");
-  applyMigrations(db, files);
+  applyMigrations(db, files.filter((f) => f.name < "0018")); // 0019 removes editor_status_history
 
   const videos = db.prepare("SELECT campaign_id, video_no, note, ads_name, remarks FROM ad_videos ORDER BY campaign_id").all().map((r) => ({ ...r }));
   assert.deepEqual(videos, [
@@ -370,7 +731,7 @@ test("migration 0009: old editing data becomes Ad Video 1; 0010 removes the old 
   assert.ok(!db.prepare("PRAGMA table_info(influencer_campaigns)").all().some((c) => c.name === "editor_approval_sent_to"));
 });
 
-test("migrate: drops the old campaign_status column; Approved + Live campaigns move to approval Live", () => {
+test("migrate: drops the old campaign_status column; Approved + Live campaigns move to draft approved", () => {
   const db = openDatabase(":memory:").raw; // migrate works on the synchronous database
   db.exec("ALTER TABLE influencer_campaigns ADD COLUMN campaign_status TEXT NOT NULL DEFAULT 'Pending'");
   db.exec("UPDATE influencer_campaigns SET approval_status = 'Approved', campaign_status = 'Live' WHERE id = 1004");
@@ -378,8 +739,10 @@ test("migrate: drops the old campaign_status column; Approved + Live campaigns m
   migrate(db);
   const cols = db.prepare("PRAGMA table_info(influencer_campaigns)").all().map((c) => c.name);
   assert.ok(!cols.includes("campaign_status"));
-  assert.equal(db.prepare("SELECT approval_status AS s FROM influencer_campaigns WHERE id = 1004").get().s, "Live");
-  assert.equal(db.prepare("SELECT status FROM approval_history WHERE campaign_id = 1004 ORDER BY id DESC LIMIT 1").get().status, "Live");
+  assert.deepEqual({ ...db.prepare("SELECT approval_stage, approval_status FROM influencer_campaigns WHERE id = 1004").get() },
+    { approval_stage: "Shoot Aligned & Draft", approval_status: "Approved" });
+  assert.deepEqual({ ...db.prepare("SELECT stage, status FROM approval_history WHERE campaign_id = 1004 ORDER BY id DESC LIMIT 1").get() },
+    { stage: "Shoot Aligned & Draft", status: "Approved" });
   assert.equal(db.prepare("SELECT approval_status AS s FROM influencer_campaigns WHERE id = 1005").get().s, "Pending");
   migrate(db); // running again changes nothing
 });
@@ -435,11 +798,12 @@ test("Editing & Go-Live: one row per ad video; an editor sees only their own", a
   const rows = (await as("admin").get("/editing-go-live")).body;
   assert.ok(rows.length >= 7);
   assert.equal(rows[0].influencer_fee, undefined);
-  assert.ok("editor_status_history" in rows[0]);
-  assert.ok("video_no" in rows[0] && "ads_name" in rows[0]);
+  assert.ok("video_status_history" in rows[0]);
+  assert.ok("video_no" in rows[0] && "meta_ads_name" in rows[0] && "meta_ads_code" in rows[0]);
   const priya = await userId("Priya Mehta");
   const own = (await as("editor").get("/editing-go-live")).body;
   assert.ok(own.length > 0 && own.every((r) => r.editor_assigned_to_id === priya)); // an editor sees only their own
+  assert.ok([...rows, ...own].every((r) => typeof r.campaign_cost === "number"));
 });
 
 test("agencies: create, duplicate name → 409, update", async () => {
@@ -574,14 +938,14 @@ test("Pipeline Summary: one slim row per campaign; counts match /campaigns; sinc
   assert.equal(rows.length, full.length);
 
   // no histories or personal fields
-  for (const field of ["mobile", "approval_history", "editor_status_history", "perf_team_history", "influencer_fee"]) {
+  for (const field of ["influencer_mobile", "approval_history", "video_status_history", "influencer_fee"]) {
     assert.equal(rows[0][field], undefined, `${field} is not sent`);
   }
 
   // every approval status is in exactly one group → the groups add up to Submitted
   const byGroup = {};
   for (const row of rows) {
-    const group = statusGroup({ approval_status: row.approval_status }, "approval");
+    const group = statusGroup(row, "approval"); // slim rows carry posts_total / posts_live for "live"
     assert.ok(group, `${row.approval_status} has a group`);
     byGroup[group] = (byGroup[group] ?? 0) + 1;
   }
@@ -593,30 +957,31 @@ test("Pipeline Summary: one slim row per campaign; counts match /campaigns; sinc
     const row = rows.find((r) => r.id === c.id);
     assert.equal(row.amount, c.total_cost);
     assert.equal(row.approval_status, c.approval_status);
-    assert.deepEqual(row.ad_videos.map((v) => v.perf_team_status), c.ad_videos.map((v) => v.perf_team_status));
+    assert.deepEqual(row.ad_videos.map((v) => v.video_status), c.ad_videos.map((v) => v.video_status));
     assert.equal(row.approval_sent_back, c.approval_history.filter((h) => h.status === "Changes Requested").length);
     assert.equal(row.approval_since, c.approval_history.at(-1)?.created_at ?? c.created_at);
   }
 
-  // editor: Sent for approval → WIP counts as sent back; WIP since = that step
+  // ad video: Changes Requested counts as sent back; WIP since = that step
   const lead = (await api.get("/users/roles")).body.find((u) => u.roles.includes("influencer_lead"));
   const campaignId = await approvedCampaign("Pipeline Test");
   const video = (await api.post(`/campaigns/${campaignId}/ad-videos`, { editor_id: await userId("Priya Mehta") })).body;
   const path = `/ad-videos/${video.id}/activities`;
-  await api.post(path, { workflow: "editor", status: "WIP", comment: "start" });
-  await api.post(path, { workflow: "editor", status: "Sent for approval", comment: "done", sent_to: lead.user_id, editor_output_url: "https://drive/x" });
-  const back = await api.post(path, { workflow: "editor", status: "WIP", comment: "redo" });
+  await api.post(path, { workflow: "video", status: "WIP", comment: "start" });
+  await api.post(path, { workflow: "video", status: "Sent for approval", comment: "done", sent_to: lead.user_id, editor_output_url: "https://drive/x" });
+  await api.post(path, { workflow: "video", status: "Changes Requested", comment: "redo" });
+  const back = await api.post(path, { workflow: "video", status: "WIP", comment: "redoing" });
   assert.equal(back.status, 200);
   const row = (await api.get("/pipeline-summary")).body.find((r) => r.id === campaignId);
-  assert.equal(row.ad_videos[0].editor_status, "WIP");
-  assert.equal(row.ad_videos[0].editor_sent_back, 1);
-  assert.equal(row.ad_videos[0].editor_since, back.body.editor_status_history.at(-1).created_at);
+  assert.equal(row.ad_videos[0].video_status, "WIP");
+  assert.equal(row.ad_videos[0].sent_back, 1);
+  assert.equal(row.ad_videos[0].status_since, back.body.video_status_history.at(-1).created_at);
   assert.equal(row.dropped_after_approval, false);
 
   // dialog data for one campaign: histories, but still no personal fields
   const one = await api.get(`/pipeline-summary/${campaignId}`);
   assert.equal(one.status, 200);
-  assert.equal(one.body.ad_videos[0].editor_status_history.length, 4);
-  assert.equal(one.body.mobile, undefined);
+  assert.equal(one.body.ad_videos[0].video_status_history.length, 5);
+  assert.equal(one.body.influencer_mobile, undefined);
   assert.equal((await api.get("/pipeline-summary/999999")).status, 404);
 });

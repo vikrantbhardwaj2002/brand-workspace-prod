@@ -64,7 +64,7 @@ Sign in with `admin@yesmadam.com` / `admin123` (more sample accounts in `backend
 
 ## Behaviour
 - Every page loads and saves through `utils/api.js`, which calls the backend; data is stored in SQLite and survives refreshes.
-- Campaign edits, approval / editor / perf status updates, agencies, categories and services are all saved by the backend.
+- Campaign edits, approval and Ad Video Status updates, agencies, categories and services are all saved by the backend.
 - Saved views are frontend-only config (`utils/savedViews.js`); changes last until the page is refreshed.
 - Formula validation is performed in the frontend for the supported arithmetic expression syntax.
 - The dashboard includes multi-select filters, saved views, custom formula metrics, approval history, campaign editing and CSV export.

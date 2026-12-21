@@ -62,12 +62,11 @@ export default function CategoriesServices() {
       (!term || [service.service_name, service.category, service.remarks].some((v) => String(v ?? "").toLowerCase().includes(term)))
     );
   }, [services, selectedCategoryId, search]);
-  // 10 rows a page (client side); back to page 1 when the search changes.
   // Click a column name to sort (Status sorts Active / Inactive); sorted before paging.
   const serviceSort = useTableSort(visibleServices, (service, key) =>
     key === "is_active" ? (service.is_active ? "Active" : "Inactive") : service[key]);
   const pager = usePagination(serviceSort.sortedRows, (service) => service.id);
-  const scroll = useVisibleRows([pager.pageRows, loading]); // 5 rows in view, the other 5 scroll
+  const scroll = useVisibleRows([pager.pageRows, loading]);
 
   const selectedCategory = categories.find((category) => category.id === selectedCategoryId);
 
@@ -192,7 +191,7 @@ export default function CategoriesServices() {
             <div ref={scroll.ref} style={scroll.style} className="overflow-x-auto">
               <table className="w-full min-w-[900px] border-collapse whitespace-nowrap text-left text-[11px]">
                 <thead>
-                  <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-[0.045em] text-slate-500 [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50">
+                  <tr className="bg-slate-50 text-[11px] font-semibold text-gray-800 [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50">
                     <SortableTh sortKey="service_name" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Service</SortableTh>
                     <SortableTh sortKey="category" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Category</SortableTh>
                     <SortableTh sortKey="is_active" sort={serviceSort.sort} onToggle={serviceSort.toggle} className="px-4 py-3.5">Status</SortableTh>

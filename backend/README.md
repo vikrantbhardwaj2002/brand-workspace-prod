@@ -89,11 +89,12 @@ the frontend shows `message` in the red toast.
 | | `POST /campaigns/:id/activities` | `{ workflow, status, comment, …extras }` → `Campaign` |
 | | `GET /services` | → active `{ id, category, service_name, is_active }[]` |
 | Editing & Go-Live | `GET /editing-go-live` | → rows with only the columns that page shows |
-| Ad Videos | `GET` / `POST /campaigns/:id/ad-videos` | list · add `{ note, editor_id }` (influencer lead or admin, after approval) |
-| | `PATCH /ad-videos/:id` | `{ note, editor_id }` until editing is Closed / Dropped |
-| | `POST /ad-videos/:id/activities` | `{ workflow: "editor" or "perf", status, comment, …extras }` → ad video |
+| Ad Videos | `GET` / `POST /campaigns/:id/ad-videos` | list · add `{ video_type, note, editor_id?, meta_ads_code? }` (influencer lead or admin, after approval): `perf_cut` needs `editor_id`, `direct` needs a unique `meta_ads_code` and starts at Sent for performance (emails at once) |
+| | `PATCH /ad-videos/:id` | `{ note, editor_id }` until the video is Sent for performance / Live / Dropped (a Direct video never gets an editor) |
+| | `POST /ad-videos/:id/activities` | `{ workflow: "video", status, comment, …extras }` → ad video (its one Ad Video Status) |
+| | `PATCH /ad-videos/:id/ads` | `{ editor_output_url?, meta_ads_code?, meta_ads_name?, per_live_date? }` → ad video, status unchanged, no email. Perf cut link: assigned editor, influencer, influencer lead, admin; Direct code: influencer, influencer lead, admin (both until Live / Dropped). Name and date: perf team, admin (Sent for performance or Live). The perf team never changes the link or code |
 | Pipeline Summary | `GET /pipeline-summary` | → one slim row per campaign: statuses, "Send to" names, editor, amount, since date and times sent back per workflow, approved date, dropped after approval. No histories or personal fields |
-| | `GET /pipeline-summary/:id` | → one campaign's statuses + histories for the approval / editor / perf dialogs (no personal fields) |
+| | `GET /pipeline-summary/:id` | → one campaign's statuses + histories for the approval / Ad Video Status dialogs (no personal fields) |
 | Influencer Performance | `GET /influencer-performance/coupons?years=2025,2026&months=1,3` | → campaigns with a Live Date and coupon code: total_cost, coupons_applied, coupons_redeemed, cancelled_orders, and coupons_applied split by days after the Live Date: orders_0_7, orders_8_14, orders_15_30, orders_31_plus (year/month filter the Live Date) |
 | | `GET /influencer-performance/ads?years=&months=&report_months=2026-01,2026-02` | → Meta Ads rows with campaign details (report_months filters report_date). Other filters run in the browser |
 | | `GET /influencer-performance/orders?years=&months=` | → coupon orders of those campaigns (coupon period only) with customer, status, payment and campaign fields; `category_name` = the order's category, else the campaign's; `city` and `order_category` = the order's own (blank when none), for the City × Category matrix |
@@ -159,24 +160,31 @@ npx wrangler d1 execute brand-workspace --remote --file=d1-import.sql
   in the body are ignored — statuses change **only** through activities.
 
 **Workflow activity** (`POST …/activities`, `addCampaignActivity`)
-0. The workflow must be open: **perf only after editor status is Closed** → else **403**
-   (admin included).
 1. The signed-in user's roles must allow moving from the current stage to `status` → else **403**.
 2. Comment required; a campaign can be **Approved only once** → else **400**.
    Stages list their required inputs as `fields` in workflows.js; they come in the same request
    → else **400**, and are saved in the same transaction as the step:
-   - `fields: ["sent_to"]` (**Sent for approval**, approval and editor) → a person with the stage's
-     role, saved on the history row and the campaign's `*_sent_to` column.
+   - `fields: ["sent_to"]` (**Sent for approval**, approval and ad video) → a person with the stage's
+     role, saved on the history row and the campaign's / ad video's `*_sent_to` column.
    - `fields: ["live_date", "video_link"]` (approval **Live**) → saved on the campaign
      (`live_date` YYYY-MM-DD; the coupon rules are checked again with the new Live Date).
 3. One transaction: insert the history row (who = signed-in user, comment → `remarks`) and set the
    campaign's status column — so the status always equals the last history row.
-   Editor and perf steps run on an **ad video** (`services/adVideos.js`): its own editor, statuses and history.
-   `ads_name` is generated and links the video to its `meta_ads_performance` rows.
-   Editor steps also save `editor_output_url`; perf steps save `per_live_date`.
-4. Same transaction: editor → **Closed** starts perf — `perf_team_status = 'Pending'` plus its first
-   `perf_team_history` row (by the same user, "Editing closed – ready for perf team").
-   Editor → **Dropped** starts nothing: perf stays `NULL` and blocked for good.
+   The **Ad Video Status** runs on an **ad video** (`services/adVideos.js`): ONE status
+   (`ad_videos.video_status`) and ONE history (`ad_video_history`), up to the ad being live.
+   Its `video_type` (migration 0021) is chosen when it is added and never changes:
+   - `perf_cut`: our editor makes a new cut. Pending → WIP → Sent for approval → Sent for performance → Live.
+   - `direct`: the influencer's own post runs by its `meta_ads_code` (partnership ad code). No editor; it starts
+     at Sent for performance. Rejected goes back to the influencer lead, who fixes the code and sends it again
+     or drops it (`WORKFLOWS.video.DIRECT_FLOW`).
+   `meta_ads_name` starts blank; the perf team enters the real name from Meta. It links the video to its
+   `meta_ads_performance` rows (`ad_videos.meta_ads_name = meta_ads_performance.ads_name`).
+   Perf cut **Sent for approval** needs `editor_output_url`; its **Live** needs `per_live_date` and a saved
+   `meta_ads_name`. Direct **Live** needs the same: `per_live_date` and a saved `meta_ads_name`. The perf team changes the Meta Ads Name /
+   Perf Live Date on their own with `PATCH /ad-videos/:id/ads` (the status stays the same). The same call lets the
+   editor, influencer and influencer lead change the Editor Output URL (perf cut) or Meta Ads Code (Direct) until
+   the video is Live; the perf team never can.
+4. → **Sent for performance** emails the perf team ("Request to Live", see DEPLOYMENT.md).
 
 The stages and who may act at each one live in **`shared/workflows.js`** — the same file the
 frontend uses, so the UI and the server can never disagree:
@@ -184,20 +192,33 @@ frontend uses, so the UI and the server can never disagree:
 ```
 APPROVAL   Pending →(influencer) Sent for approval →(influencer_lead) Approved / Changes Requested / Rejected / Dropped
            Approved (= "Locked") →(influencer) Live / Dropped   — Live = the influencer's post is live
-           any open stage →(influencer_lead) Dropped
-EDITOR     Pending →(editor) WIP →(editor) Sent for approval →(influencer_lead) Closed / Changes Requested / WIP / Dropped
-           any open stage →(influencer_lead) Editor Changed →(new editor) WIP / Dropped
-           any open stage →(influencer_lead) Dropped
-PERF TEAM  (starts only when EDITOR is Closed)  Pending →(perf_team) Live / Rejected / Dropped
-           Live → Dropped · Rejected → Pending / Dropped · Dropped is final
-           EDITOR Dropped → perf never starts (shown as "Not applicable")
+           any open stage →(influencer_lead) Dropped · Dropped →(influencer_lead) Changes Requested (revive; can be approved again)
+AD VIDEO   Pending →(editor) WIP →(editor) Sent for approval →(influencer_lead) Sent for performance / Changes Requested
+           Changes Requested →(editor) WIP
+           Sent for performance →(perf_team) Live / Rejected · Rejected →(editor) WIP
+           while with the editor (Pending, WIP, Changes Requested, Editor Changed, Rejected)
+             →(influencer_lead) Editor Changed →(new editor) WIP
+           any stage before Live →(influencer_lead) Dropped · Live is final
+           Dropped →(influencer_lead) revive, while the campaign is Approved / Live:
+             perf cut → Changes Requested (back to its editor) · Direct → Sent for performance (email sent again)
 admin can act at every stage of an open workflow.
 ```
 
 **Validation** — unknown category/service, agency or editor → 400 · service required when a
 category is chosen (the campaign stores only `service_id`) · audience % 0–100 · numbers ≥ 0 ·
-dates `YYYY-MM-DD` · city ≤ 25 chars · agency name, category name and service-within-category are
-unique → 409.
+dates `YYYY-MM-DD` · influencer_city ≤ 25 chars · influencer_email looks like an email · agency name,
+category name and service-within-category are unique → 409.
+
+**Audience profile** (`shared/audience.js`, the same rules the forms use) — stored as JSON on the campaign:
+`audience_age_distribution` = `{ "18-24": 44.7, … }` (groups 13-17, 18-24, 25-34, 35-44, 45-54, 55+; each 0–100; total ≤ 100%)
+and `audience_city_distribution` = `[{ "city": "Pune", "pct": 26 }, …]` (≤ 5 cities, each ≤ 25 chars, no repeats, total ≤ 100%,
+saved biggest first). Send `null` (or `{}` / `[]`) to clear. The API always returns `{}` / `[]` when blank.
+
+**First Cost (Quote)** (`shared/quote.js`) — the influencer's quote while profiling, stored as JSON in
+`quoted_cost_breakdown`: `{ "items": [{ "deliverable": "YT dedicated", "cost": 80000, "views": 85000 }, …] }`
+(≤ 10 lines; deliverable required, ≤ 40 chars; cost required, ≥ 0; views optional whole number). CPV = cost ÷ views
+is calculated by the app and never stored. Send `null` to clear; the API returns `{ "items": [] }` when blank.
+Add Campaign asks only for the quote; the final Influencer Fee / Agency Fee / Other Cost are entered from Edit.
 
 **Coupon codes** (`assertCouponRules` in `services/campaigns.js`, on create, edit and the approval
 "Live" step) — a coupon runs from the campaign's **Live Date** to its **Coupon End Date**
@@ -288,5 +309,6 @@ backend/
   src/services/performance.js  Influencer Performance reports (coupons, Meta Ads)
   src/services/lookups.js    name → id conversions
   src/services/users.js      login
+  src/services/mail.js       sendMail: email through Gmail, with its templates (setup: DEPLOYMENT.md 3.7)
   test/api.test.js         end-to-end tests
 ```

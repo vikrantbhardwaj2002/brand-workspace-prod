@@ -1,80 +1,97 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { FIELD_LABELS, campaignFieldsFor } from "../utils/workflows";
+import { FIELD_LABELS, activePosts, approvalStepFields } from "../utils/workflows";
 
-// Inputs for the campaign fields a stage requires when a campaign moves INTO it.
-// WHICH fields a stage needs is set in workflows.js (`fields` on the stage, e.g. approval "Live" →
-// live_date + video_link), so the server checks the same list. This file only draws the inputs.
-// Works like "Send to" (SendToField.jsx):
+// Inputs for what an approval step sends for its stage (workflows.js, STAGE_FIELDS):
+//   Negotiation                 → the fees of every post (Influencer fee*, Agency fee, Other cost)
+//   Service Aligned & Scripting → Script link (optional)
+//   Shoot Aligned & Draft       → Draft link*
+// Only "Sent for approval" asks for them: the POC sends that stage's values to the lead. They are
+// pre-filled with the saved values, so after "Changes Requested" the POC edits and sends again.
 //
-//   const stageFields = useStageFields(campaign, workflowKey, status);
-//   <StageFields stageFields={stageFields} />   renders nothing when the stage needs no fields
-//   stageFields.values                          → { live_date, video_link }: send them WITH the activity
-//
-// The values travel in the same API call as the step; the server saves them in the same transaction.
-// "Live" belongs to ONE post of the campaign (a campaign can have an Instagram reel, a YouTube video …):
-// when the campaign has posts, a "Post" choice is shown and `post_id` is sent too. It starts on the
-// first post that is not live yet.
-const FIELD_INPUTS = {
-  live_date: { type: "date" },
-  video_link: { type: "url", placeholder: "https://www.instagram.com/reel/…" },
-};
+//   const stageFields = useStageFields(campaign, status);
+//   <StageFields stageFields={stageFields} />   renders nothing when the step asks for nothing
+//   stageFields.values                          → { script_link?, draft_link?, post_fees? }: send them WITH the step
+const LINK_PLACEHOLDER = { script_link: "https://docs.google.com/…", draft_link: "https://drive.google.com/…" };
+const FEES = ["influencer_fee", "agency_fee", "other_cost"];
+const blank = (v) => v === "" || v === null || v === undefined;
+const money = (value) => `₹${Math.round(Number(value) || 0).toLocaleString("en-IN")}`;
+const postLabel = (p) => `Post ${p.post_no}: ${[p.platform || "Platform not set", p.post_type].filter(Boolean).join(" · ")}`;
 
-export function useStageFields(campaign, workflowKey, status) {
-  const fields = useMemo(() => campaignFieldsFor(workflowKey, status), [workflowKey, status]); // "sent_to" is drawn by SendToField
-  const [values, setValues] = useState({});
-  const posts = useMemo(() => (fields.includes("live_date") && Array.isArray(campaign?.posts) ? campaign.posts : []), [fields, campaign]);
-  const [postId, setPostId] = useState("");
+export function useStageFields(campaign, status) {
+  const fields = useMemo(() => (campaign ? approvalStepFields(campaign, status) : {}), [campaign, status]);
+  const posts = useMemo(() => (fields.post ? activePosts(campaign) : []), [fields, campaign]);
+  const [links, setLinks] = useState({});
+  const [fees, setFees] = useState([]);
 
-  // Which post goes live: the first one not live yet (else Post 1).
+  // Pre-fill with the saved values (the last ones sent).
   useEffect(() => {
-    const first = posts.find((p) => !p.live_date) ?? posts[0];
-    setPostId(first ? String(first.id) : "");
-  }, [posts]);
+    setLinks(Object.fromEntries((fields.campaign ?? []).map((f) => [f, campaign?.[f] ?? ""])));
+    setFees(posts.map((p) => ({ post_id: p.id, label: postLabel(p), ...Object.fromEntries(FEES.map((f) => [f, blank(p[f]) ? "" : String(p[f])])) })));
+  }, [fields, campaign, posts]);
 
-  // Pre-fill from the chosen post (or the campaign), e.g. a live date already entered in Edit Campaign.
-  useEffect(() => {
-    const post = posts.find((p) => String(p.id) === postId);
-    setValues(Object.fromEntries(fields.map((f) => [f, (post ?? campaign)?.[f] ?? ""])));
-  }, [fields, campaign, posts, postId]);
-
-  const setValue = (field, value) => setValues((prev) => ({ ...prev, [field]: value }));
-  const trimmed = Object.fromEntries(fields.map((f) => [f, String(values[f] ?? "").trim()]));
-  if (posts.length && postId) trimmed.post_id = Number(postId);
-
-  return { needed: fields.length > 0, fields, values: trimmed, rawValues: values, setValue, posts, postId, setPostId };
+  const values = {
+    ...Object.fromEntries(Object.entries(links).map(([f, v]) => [f, String(v ?? "").trim()])),
+    ...(fields.post ? {
+      post_fees: fees.map(({ label: _label, ...row }) => ({
+        ...row, ...Object.fromEntries(FEES.map((f) => [f, blank(String(row[f]).trim()) ? null : Number(row[f])])),
+      })),
+    } : {}),
+  };
+  const setLink = (field, value) => setLinks((prev) => ({ ...prev, [field]: value }));
+  const setFee = (postId, field, value) => setFees((prev) => prev.map((row) => (row.post_id === postId ? { ...row, [field]: value } : row)));
+  const required = fields.required ?? [];
+  return { needed: Boolean(fields.post || fields.campaign?.length), fields, links, fees, values, setLink, setFee, required };
 }
 
-const postLabel = (p) => `Post ${p.post_no}: ${[p.platform || "Platform not set", p.post_type].filter(Boolean).join(" · ")}${p.live_date ? ` (live ${p.live_date})` : ""}`;
+const INPUT = "h-[34px] w-full rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10";
 
 export default function StageFields({ stageFields, onChange }) {
   if (!stageFields.needed) return null;
-  const { fields, rawValues, setValue, posts = [], postId, setPostId } = stageFields;
-  const postChoice = posts.length > 0 && (
-    <label key="post_id" className="flex flex-col gap-1.5">
-      <span className="text-[10px] font-bold text-slate-600">Post that went live <span className="text-rose-500">*</span></span>
-      <select
-        value={postId}
-        onChange={(e) => { setPostId(e.target.value); onChange?.(); }}
-        className="h-[34px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
-      >
-        {posts.map((p) => <option key={p.id} value={String(p.id)}>{postLabel(p)}</option>)}
-      </select>
-    </label>
+  const { fields, links, fees, setLink, setFee, required } = stageFields;
+  const star = (f) => (required.includes(f) ? <span className="text-rose-500"> *</span> : null);
+  const total = (f) => fees.reduce((sum, row) => sum + (Number(row[f]) || 0), 0);
+  return (
+    <>
+      {(fields.campaign ?? []).map((f) => (
+        <label key={f} className="flex flex-col gap-1.5 sm:col-span-2">
+          <span className="text-[10px] font-bold text-slate-600">{FIELD_LABELS[f] ?? f}{star(f)}</span>
+          <input type="url" value={links[f] ?? ""} placeholder={LINK_PLACEHOLDER[f]} required={required.includes(f)}
+            onChange={(e) => { setLink(f, e.target.value); onChange?.(); }} className={INPUT} />
+        </label>
+      ))}
+      {fields.post && (
+        <div className="sm:col-span-2">
+          <span className="text-[10px] font-bold text-slate-600">Fees per post</span>
+          <div className="mt-1.5 overflow-x-auto rounded-lg border border-slate-200">
+            <table className="w-full border-collapse text-[11px]">
+              <thead>
+                <tr className="bg-slate-50 text-left text-[10px] text-slate-500">
+                  <th className="px-2 py-1.5 font-bold">Post</th>
+                  {FEES.map((f) => <th key={f} className="px-2 py-1.5 font-bold">{FIELD_LABELS[f]}{star(f)}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {fees.map((row) => (
+                  <tr key={row.post_id} className="border-t border-slate-100">
+                    <td className="px-2 py-1.5 text-slate-700">{row.label}</td>
+                    {FEES.map((f) => (
+                      <td key={f} className="px-2 py-1.5">
+                        <input type="number" min={0} step="any" value={row[f]} placeholder="0" aria-label={`${row.label} ${FIELD_LABELS[f]}`}
+                          onChange={(e) => { setFee(row.post_id, f, e.target.value); onChange?.(); }} className={`${INPUT} h-[30px] min-w-[90px] px-2`} />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+                <tr className="border-t border-slate-200 bg-slate-50 font-bold text-slate-700">
+                  <td className="px-2 py-1.5">Campaign total · {money(FEES.reduce((sum, f) => sum + total(f), 0))}</td>
+                  {FEES.map((f) => <td key={f} className="px-2 py-1.5">{money(total(f))}</td>)}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          {!fees.length && <p className="m-0 mt-1 text-[10px] text-rose-600">Add the campaign's posts in Edit Campaign first: the fees are per post.</p>}
+        </div>
+      )}
+    </>
   );
-  return [postChoice, ...fields.map((f) => {
-    const input = FIELD_INPUTS[f] ?? { type: "text" };
-    return (
-      <label key={f} className="flex flex-col gap-1.5">
-        <span className="text-[10px] font-bold text-slate-600">{FIELD_LABELS[f] ?? f} <span className="text-rose-500">*</span></span>
-        <input
-          type={input.type}
-          required
-          value={rawValues[f] ?? ""}
-          placeholder={input.placeholder}
-          onChange={(e) => { setValue(f, e.target.value); onChange?.(); }}
-          className="h-[34px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
-        />
-      </label>
-    );
-  })];
 }

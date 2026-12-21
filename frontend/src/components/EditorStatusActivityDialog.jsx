@@ -2,13 +2,15 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  EDITOR_STATUS, WORKFLOWS, ADS_FIELD_MAX, currentStage, nextVideoStages, stageFieldsFor, addActivity, isWorkflowOpen, isFinalStage,
-  canEditAdsDetails, checkAdsDetails,
+  VIDEO_STATUS, isCampaignActiveStatus, ADS_FIELD_MAX, currentStage, flowFor, nextVideoStages, stageFieldsFor, addActivity, isFinalStage,
+  canEditAdsDetails, checkAdsDetails, isDirectAdVideo, AD_VIDEO_TYPE_LABELS, FIELD_LABELS, VIDEO_SOURCE_MAX,
+  adVideoFieldsUserCanEdit, videoSourceFieldFor, checkVideoSource,
 } from "../utils/workflows";
 import { toastError, toastSuccess } from "../utils/toast";
 import { getUsersWithRoles } from "../utils/api";
 import SendToField, { useSendTo } from "./SendToField";
-import { SortableTh, useTableSort } from "./SortableHeader";
+import { ChangesRequestedHint, ConfirmDropDialog } from "./DropSafety";
+import HistoryTimeline from "./HistoryTimeline";
 
 export const displayDate = (value) => {
   if (!value) return "—";
@@ -22,19 +24,6 @@ export const displayDate = (value) => {
       });
 };
 
-const timestampLabel = (value) => {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleString("en-IN", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-};
 
 export function statusBadgeClass(status) {
   switch (String(status ?? "").toLowerCase()) {
@@ -43,6 +32,8 @@ export function statusBadgeClass(status) {
     case "approved":
     case "verified":
       return "bg-emerald-50 text-emerald-700 ring-emerald-200";
+    case "sent for performance":
+      return "bg-teal-50 text-teal-700 ring-teal-200";
     case "wip":
     case "tracking":
       return "bg-sky-50 text-sky-700 ring-sky-200";
@@ -71,29 +62,41 @@ export default function EditorStatusActivityDialog({
   user,
   onClose,
   onAdd,
-  onSaveAds, // perf only: ({ ads_name, ads_code }) => saves them without changing the perf status
+  onSaveAds, // ({ editor_output_url?, meta_ads_code?, meta_ads_name?, per_live_date? }) => saves Ads details; the status stays
 }) {
   const roles = user?.roles ?? user?.role ?? [];
   const userName = user?.name || "Workspace User";
   const history = campaign[config.historyKey] || [];
-  // Click a column name to sort the activity list (unsorted = as saved).
-  const historySort = useTableSort(history);
   const stage = currentStage(campaign, workflowKey);
-  // `campaign` is one ad video: it carries the editor / perf fields.
-  const title = `${campaign.influencer_name || "Influencer"}${campaign.video_no ? ` · Ad Video ${campaign.video_no}` : ""}`;
+  // `campaign` is one ad video: it carries the Ad Video Status and the ads fields.
+  const adVideoTypeLabel = campaign.video_type ? ` · ${AD_VIDEO_TYPE_LABELS[campaign.video_type]}` : "";
+  const title = `${campaign.influencer_name || "Influencer"}${campaign.video_no ? ` · Ad Video ${campaign.video_no}${adVideoTypeLabel}` : ""}`;
 
-  const isPerfTeam = workflowKey === "perf";
-  // Ads Name / Ads Code: the perf team can change them at any perf stage, with their own Save button.
-  const canEditAds = isPerfTeam && Boolean(onSaveAds) && canEditAdsDetails(campaign, roles);
-  // Why the form is hidden: workflow not started yet (perf before editing is Closed),
-  // final stage (e.g. perf Dropped → history stays visible, read-only), or the user's role.
-  const noActionsMessage = !isWorkflowOpen(campaign, workflowKey)
-    ? WORKFLOWS[workflowKey].opensWhen.message
-    : isFinalStage(campaign, workflowKey)
-      ? `“${stage}” is final. No more changes can be made.`
-      : workflowKey === "editor" && !campaign.editor_assigned_to_id
-        ? "No editor is assigned yet. The influencer lead assigns one in Ad Videos on the Home page."
-        : "No actions available for you at this stage.";
+  const showAds = Boolean(onSaveAds);
+  const canEditAds = showAds && canEditAdsDetails(campaign, roles);
+  const adsDetailsFieldsThisUserCanEdit = showAds ? adVideoFieldsUserCanEdit(campaign, user) : [];
+  const videoSourceField = videoSourceFieldFor(campaign);
+  const videoSourceLabel = FIELD_LABELS[videoSourceField];
+  const canEditVideoSourceHere = adsDetailsFieldsThisUserCanEdit.includes(videoSourceField);
+  const perfCutStillShowsItsOldMetaAdsCode = !isDirectAdVideo(campaign) && Boolean(campaign.meta_ads_code);
+  const adsDetailsRowsToShow = [
+    [videoSourceLabel, campaign[videoSourceField], true],
+    ...(perfCutStillShowsItsOldMetaAdsCode ? [["Meta Ads Code", campaign.meta_ads_code, true]] : []),
+    ["Meta Ads Name", campaign.meta_ads_name, true],
+    ["Perf Live Date", campaign.per_live_date ? displayDate(campaign.per_live_date) : "", false],
+  ];
+  const withEditor = Boolean(flowFor(campaign, workflowKey)[stage]?.by?.includes("editor"));
+  // Why the form is hidden: final status (Live → history stays visible, read-only), a Dropped video
+  // that cannot be revived yet, no editor while the video is with the editor, or the user's role.
+  const noActionsMessage = isFinalStage(campaign, workflowKey)
+    ? `“${stage}” is final. No more changes can be made.`
+    : stage === VIDEO_STATUS.DROPPED
+      ? isCampaignActiveStatus(campaign.campaign_approval_status)
+        ? "This ad video is Dropped. Only the influencer lead or admin can revive it."
+        : "This ad video is Dropped. Its campaign is Dropped: revive the campaign first."
+    : withEditor && !campaign.editor_assigned_to_id
+      ? "No editor is assigned yet. The influencer lead assigns one in Ad Videos on the Home page."
+      : "No actions available for you at this stage.";
 
   const options = useMemo(
     () => nextVideoStages(campaign, workflowKey, user),
@@ -101,10 +104,13 @@ export default function EditorStatusActivityDialog({
   );
 
   // "Dropped" and "Editor Changed" are never pre-selected: they must be chosen on purpose.
-  const changeTo = EDITOR_STATUS.EDITOR_CHANGED;
-  const firstOption = options.find((o) => o !== EDITOR_STATUS.DROPPED && o !== changeTo) ?? "";
+  const changeTo = VIDEO_STATUS.EDITOR_CHANGED;
+  const firstOption = options.find((o) => o !== VIDEO_STATUS.DROPPED && o !== changeTo) ?? "";
   const [status, setStatus] = useState(firstOption);
-  const changesEditor = workflowKey === "editor" && status === changeTo;
+  const changesEditor = status === changeTo;
+  const dropping = status === VIDEO_STATUS.DROPPED;
+  // The values the chosen status asks for (workflows.js `fields`), e.g. "Sent for approval" → output URL + Ads Code.
+  const statusFields = stageFieldsFor(workflowKey, status, campaign);
   const [editors, setEditors] = useState(null); // loaded when "Editor Changed" is chosen
   const [newEditorId, setNewEditorId] = useState("");
   const [date, setDate] = useState(
@@ -113,25 +119,30 @@ export default function EditorStatusActivityDialog({
   const [outputUrl, setOutputUrl] = useState(
     config.urlKey ? campaign[config.urlKey] || "" : ""
   );
+  const [stepAdsCode, setStepAdsCode] = useState(campaign.meta_ads_code || ""); // Ads Code of a "Sent for approval" step
   const [comment, setComment] = useState("");
   const [error, setError] = useState(""); // form checks only; API results are shown as toasts
   const [saving, setSaving] = useState(false);
+  const [confirmingDrop, setConfirmingDrop] = useState(false);
   const [showHistory, setShowHistory] = useState(true); // the "Hide" button folds the activity history
-  const [adsName, setAdsName] = useState(campaign.ads_name || "");
-  const [adsCode, setAdsCode] = useState(campaign.ads_code || "");
+  const [metaAdsName, setAdsName] = useState(campaign.meta_ads_name || "");
+  const [videoSource, setVideoSource] = useState(campaign[videoSourceField] || "");
   const [adsLiveDate, setAdsLiveDate] = useState(campaign.per_live_date || "");
   const [adsError, setAdsError] = useState("");
   const [savingAds, setSavingAds] = useState(false);
   const [editingAds, setEditingAds] = useState(false); // Ads details: read view until "Edit" is clicked
-  const nameOrCodeChanged = adsName.trim() !== (campaign.ads_name || "") || adsCode.trim() !== (campaign.ads_code || "");
-  const adsChanged = nameOrCodeChanged || adsLiveDate !== (campaign.per_live_date || "");
+  const nameChanged = canEditAds && metaAdsName.trim() !== (campaign.meta_ads_name || "");
+  const videoSourceChanged = canEditVideoSourceHere && videoSource.trim() !== (campaign[videoSourceField] || "");
+  const adsDetailsHaveUnsavedTypedValues = nameChanged || videoSourceChanged;
+  const adsChanged = adsDetailsHaveUnsavedTypedValues || (canEditAds && adsLiveDate !== (campaign.per_live_date || ""));
   // Perf Live Date is shown once, in Ads details: the "Add activity" form uses that value (e.g. for "Live").
-  const dateInAdsDetails = isPerfTeam && canEditAds;
+  const dateInAdsDetails = canEditAds;
   const busy = saving || savingAds;
   const sendTo = useSendTo(campaign, workflowKey, status); // "Send to" person for "Sent for approval"
-  const hasSentTo = Boolean(WORKFLOWS[workflowKey]?.sentToKey); // editor: yes, perf: no
 
-  const showUrlField = Boolean(config.urlKey) && Boolean(status) && !changesEditor;
+  const showUrlField = Boolean(config.urlKey) && statusFields.includes(config.urlKey);
+  const showCodeField = Boolean(config.codeKey) && statusFields.includes(config.codeKey);
+  const statusNeedsDate = Boolean(config.dateKey) && statusFields.includes(config.dateKey);
 
   useEffect(() => {
     setStatus(firstOption);
@@ -149,26 +160,29 @@ export default function EditorStatusActivityDialog({
 
   const savedUrl = config.urlKey ? campaign[config.urlKey] || "" : "";
   useEffect(() => { setOutputUrl(savedUrl); }, [savedUrl]);
-  useEffect(() => { setAdsName(campaign.ads_name || ""); }, [campaign.ads_name]);
-  useEffect(() => { setAdsCode(campaign.ads_code || ""); }, [campaign.ads_code]);
+  useEffect(() => { setAdsName(campaign.meta_ads_name || ""); }, [campaign.meta_ads_name]);
+  const savedVideoSource = campaign[videoSourceField] || "";
+  useEffect(() => { setVideoSource(savedVideoSource); }, [savedVideoSource]);
+  useEffect(() => { setStepAdsCode(campaign.meta_ads_code || ""); }, [campaign.meta_ads_code]);
   useEffect(() => { setAdsLiveDate(campaign.per_live_date || ""); }, [campaign.per_live_date]);
   // The activity form's date follows a Perf Live Date saved in Ads details.
   const savedDate = config.hasDate ? campaign[config.dateKey] || "" : "";
   useEffect(() => { setDate(savedDate); }, [savedDate]);
   // Choosing "Live" needs a Perf Live Date: open Ads details for it when none is saved yet.
-  const statusNeedsDate = isPerfTeam && stageFieldsFor("perf", status).includes("per_live_date");
   useEffect(() => {
     if (statusNeedsDate && canEditAds && !campaign.per_live_date) setEditingAds(true);
   }, [statusNeedsDate, canEditAds, campaign.per_live_date]);
 
   useEffect(() => {
     const onKey = (event) => {
-      if (event.key === "Escape" && !busy) onClose();
+      if (event.key !== "Escape") return;
+      if (confirmingDrop) setConfirmingDrop(false);
+      else if (!busy) onClose();
     };
 
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose, busy]);
+  }, [onClose, busy, confirmingDrop]);
 
   async function copyValue(value, label) {
     try {
@@ -184,16 +198,20 @@ export default function EditorStatusActivityDialog({
     event.stopPropagation(); // never submit the Edit Campaign form behind this dialog
     if (busy || !adsChanged) return;
     setAdsError("");
-    let ads;
-    try {
-      ads = checkAdsDetails({ ads_name: adsName, ads_code: adsCode, per_live_date: adsLiveDate }, campaign.perf_team_status); // same check the server runs
+    const changedAdsDetails = {};
+    try { // the same checks the server runs
+      if (canEditAds) {
+        const ads = checkAdsDetails({ meta_ads_name: metaAdsName, meta_ads_code: campaign.meta_ads_code, per_live_date: adsLiveDate }, campaign);
+        Object.assign(changedAdsDetails, { meta_ads_name: ads.meta_ads_name, per_live_date: ads.per_live_date });
+      }
+      if (videoSourceChanged) changedAdsDetails[videoSourceField] = checkVideoSource(videoSource, campaign);
     } catch (err) {
       setAdsError(err.message);
       return;
     }
     setSavingAds(true);
     try {
-      await onSaveAds(ads);
+      await onSaveAds(changedAdsDetails);
       setEditingAds(false);
       toastSuccess("Ads details saved.");
     } catch (err) {
@@ -204,21 +222,21 @@ export default function EditorStatusActivityDialog({
   }
 
   function cancelAdsEdit() {
-    setAdsName(campaign.ads_name || "");
-    setAdsCode(campaign.ads_code || "");
+    setAdsName(campaign.meta_ads_name || "");
+    setVideoSource(campaign[videoSourceField] || "");
     setAdsLiveDate(campaign.per_live_date || "");
     setAdsError("");
     setEditingAds(false);
   }
 
   async function handleSubmit(event) {
-    event.preventDefault();
-    event.stopPropagation(); // React events bubble through the portal: never submit the Edit Campaign form
+    event?.preventDefault();
+    event?.stopPropagation(); // React events bubble through the portal: never submit the Edit Campaign form
     if (busy) return;
     setError("");
 
-    if (canEditAds && nameOrCodeChanged) {
-      setError("Save the Ads Name / Ads Code first (or undo the change), then add the activity.");
+    if (adsDetailsHaveUnsavedTypedValues) {
+      setError("Save the Ads details first (or undo the change), then add the activity.");
       return;
     }
 
@@ -233,12 +251,16 @@ export default function EditorStatusActivityDialog({
       extra.new_editor_id = newEditorId ? Number(newEditorId) : "";
     }
 
-    if (config.hasDate) {
+    if (statusNeedsDate) {
       extra[config.dateKey] = dateInAdsDetails ? adsLiveDate : date;
     }
 
     if (showUrlField) {
       extra[config.urlKey] = outputUrl.trim();
+    }
+
+    if (showCodeField) {
+      extra[config.codeKey] = stepAdsCode.trim();
     }
 
     try {
@@ -261,6 +283,11 @@ export default function EditorStatusActivityDialog({
       return;
     }
 
+    if (dropping && !confirmingDrop) {
+      setConfirmingDrop(true);
+      return;
+    }
+    setConfirmingDrop(false);
     setSaving(true); // locks every field until the API answers
     try {
       await onAdd({
@@ -270,7 +297,7 @@ export default function EditorStatusActivityDialog({
         ...extra,
       }); // server appends the history row
       setComment(""); // success → reset the form (status resets to the next stage)
-      setEditingAds(false); // the live date went with this step; Ads Name / Code were already saved
+      setEditingAds(false); // the live date went with this step; the Ads Name was already saved
       toastSuccess(`${config.title} updated successfully.`);
     } catch (err) {
       toastError(err, `${config.title} could not be saved.`); // failure → keep everything entered
@@ -339,80 +366,19 @@ export default function EditorStatusActivityDialog({
             </div>
 
             {showHistory && (
-            <div className="max-h-[260px] overflow-auto rounded-lg border border-slate-200">
-              <table className="w-full min-w-[600px] border-collapse text-left text-[10.5px]">
-                <thead>
-                  <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-wide text-slate-500">
-                    <SortableTh sortKey="user" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2">User</SortableTh>
-                    <SortableTh sortKey="comment" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2">Comment</SortableTh>
-                    <SortableTh sortKey="status" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2">{config.statusLabel}</SortableTh>
-                    {config.hasDate && (
-                      <SortableTh sortKey="per_live_date" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2">{config.dateLabel}</SortableTh>
-                    )}
-                    {hasSentTo && <SortableTh sortKey="sent_to" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2">Sent to</SortableTh>}
-                    <SortableTh sortKey="created_at" sort={historySort.sort} onToggle={historySort.toggle} className="px-3 py-2">Created at</SortableTh>
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {history.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={4 + (config.hasDate ? 1 : 0) + (hasSentTo ? 1 : 0)}
-                        className="px-3 py-4 text-center text-slate-400"
-                      >
-                        No activity yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    historySort.sortedRows.map((entry, i) => (
-                      <tr
-                        className="border-t border-slate-100 align-top text-slate-600"
-                        key={i}
-                      >
-                        <td className="px-3 py-2">
-                          {entry.user || "—"}
-                        </td>
-                        <td className="max-w-[220px] whitespace-normal px-3 py-2">
-                          {entry.comment || "—"}
-                        </td>
-                        <td className="px-3 py-2">
-                          <span
-                            className={`inline-block whitespace-nowrap rounded-md px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${statusBadgeClass(
-                              entry.status
-                            )}`}
-                          >
-                            {entry.status || "—"}
-                          </span>
-                        </td>
-                        {config.hasDate && (
-                          <td className="px-3 py-2">
-                            {displayDate(entry.per_live_date)}
-                          </td>
-                        )}
-                        {hasSentTo && (
-                          <td className="px-3 py-2">
-                            {entry.sent_to || "—"}
-                          </td>
-                        )}
-                        <td className="px-3 py-2">
-                          {timestampLabel(entry.created_at)}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+              <HistoryTimeline
+                entries={history}
+                detailsOf={(entry) => (config.hasDate ? [[config.dateLabel, entry.per_live_date && displayDate(entry.per_live_date)]] : [])}
+              />
             )}
           </section>
 
-          {isPerfTeam && (
+          {showAds && (
             <form onSubmit={handleSaveAds} aria-busy={savingAds} className="mb-5">
              <fieldset className="form-lock" disabled={busy}>
               <div className="mb-2 flex items-center justify-between gap-2">
                 <h3 className="m-0 text-[12px] font-bold text-slate-700">Ads details</h3>
-                {canEditAds && !editingAds && (
+                {adsDetailsFieldsThisUserCanEdit.length > 0 && !editingAds && (
                   <button
                     type="button"
                     onClick={() => setEditingAds(true)}
@@ -426,41 +392,49 @@ export default function EditorStatusActivityDialog({
               <div className="rounded-lg border border-slate-200 px-4 py-3">
                 {editingAds ? (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {[
-                      ["Ads Name", adsName, setAdsName, "e.g. Neha_101_AV1"],
-                      ["Ads Code", adsCode, setAdsCode, "e.g. 1202100000000"],
-                    ].map(([label, value, setValue, placeholder]) => (
-                      <label key={label} className="flex min-w-0 flex-col gap-1.5">
-                        <span className="text-[10px] font-bold text-slate-600">{label}</span>
-                        <input
-                          value={value}
-                          maxLength={ADS_FIELD_MAX}
-                          placeholder={placeholder}
-                          onChange={(e) => { setValue(e.target.value); setAdsError(""); setError(""); }}
-                          className="h-[34px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
-                        />
-                      </label>
-                    ))}
+                    <label className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
+                      <span className="text-[10px] font-bold text-slate-600">{videoSourceLabel}</span>
+                      <input
+                        value={canEditVideoSourceHere ? videoSource : campaign[videoSourceField] || "—"}
+                        readOnly={!canEditVideoSourceHere}
+                        maxLength={videoSourceField === "meta_ads_code" ? ADS_FIELD_MAX : VIDEO_SOURCE_MAX}
+                        placeholder={videoSourceField === "meta_ads_code" ? "The influencer's partnership ad code" : "https://…"}
+                        title={canEditVideoSourceHere ? undefined : "Only the editor, the influencer and the influencer lead can change this, until the video is Live."}
+                        onChange={(e) => { setVideoSource(e.target.value); setAdsError(""); setError(""); }}
+                        className={canEditVideoSourceHere ? "h-[34px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10" : "h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-3 text-[11px] text-slate-500"}
+                      />
+                    </label>
+                    <label className="flex min-w-0 flex-col gap-1.5">
+                      <span className="text-[10px] font-bold text-slate-600">Meta Ads Name</span>
+                      <input
+                        value={canEditAds ? metaAdsName : campaign.meta_ads_name || "—"}
+                        readOnly={!canEditAds}
+                        maxLength={ADS_FIELD_MAX}
+                        placeholder="Name of the ad in Meta"
+                        onChange={(e) => { setAdsName(e.target.value); setAdsError(""); setError(""); }}
+                        className={canEditAds ? "h-[34px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10" : "h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-3 text-[11px] text-slate-500"}
+                      />
+                    </label>
                     <label className="flex min-w-0 flex-col gap-1.5">
                       <span className="text-[10px] font-bold text-slate-600">
                         Perf Live Date
-                        {(campaign.perf_team_status === "Live" || statusNeedsDate) && <span className="text-rose-500"> *</span>}
+                        {canEditAds && (campaign.video_status === VIDEO_STATUS.LIVE || statusNeedsDate) && <span className="text-rose-500"> *</span>}
                       </span>
-                      <input
-                        type="date"
-                        value={adsLiveDate}
-                        onChange={(e) => { setAdsLiveDate(e.target.value); setAdsError(""); setError(""); }}
-                        className="h-[34px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
-                      />
+                      {canEditAds ? (
+                        <input
+                          type="date"
+                          value={adsLiveDate}
+                          onChange={(e) => { setAdsLiveDate(e.target.value); setAdsError(""); setError(""); }}
+                          className="h-[34px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
+                        />
+                      ) : (
+                        <input readOnly value={campaign.per_live_date ? displayDate(campaign.per_live_date) : "—"} className="h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-3 text-[11px] text-slate-500" />
+                      )}
                     </label>
                   </div>
                 ) : (
                   <dl className="m-0 grid grid-cols-[110px_1fr] gap-x-3 gap-y-2 text-[11px]">
-                    {[
-                      ["Ads Name", campaign.ads_name, true],
-                      ["Ads Code", campaign.ads_code, true],
-                      ["Perf Live Date", campaign.per_live_date ? displayDate(campaign.per_live_date) : "", false],
-                    ].map(([label, value, copyable]) => (
+                    {adsDetailsRowsToShow.map(([label, value, copyable]) => (
                       <React.Fragment key={label}>
                         <dt className="font-bold text-slate-500">{label}</dt>
                         <dd className="m-0 flex min-w-0 items-center gap-2 text-slate-700">
@@ -482,9 +456,9 @@ export default function EditorStatusActivityDialog({
                 )}
 
                 <p className="mb-0 mt-3 border-t border-slate-100 pt-2.5 text-[10px] leading-snug text-amber-700">
-                  <b>Remark:</b> If the ad goes live with both an Ads Code and an Ads Name, fill in both.
-                  If it goes live with only one of them, fill in that one. At least one is required.
-                  Use exactly the same name / code as in Meta: results are matched by them.
+                  <b>Remark:</b> {isDirectAdVideo(campaign)
+                    ? "Direct: the influencer's post runs in Meta by this Meta Ads Code. The Meta Ads Name is needed before Live. If the code is wrong or expired, choose Rejected: it goes back to the influencer lead."
+                    : "Perf cut: the Meta Ads Name is needed before Live. Use exactly the same name as in Meta: results are matched by it."}
                 </p>
 
                 {adsError && (
@@ -580,7 +554,9 @@ export default function EditorStatusActivityDialog({
 
                   <SendToField sendTo={sendTo} />
 
-                  {dateInAdsDetails && stageFieldsFor(workflowKey, status).includes(config.dateKey) && (
+                  {dropping && options.includes(VIDEO_STATUS.CHANGES_REQUESTED) && <ChangesRequestedHint sendsBackTo="the editor" />}
+
+                  {dateInAdsDetails && statusNeedsDate && (
                     <p className="m-0 self-end pb-2.5 text-[10px] text-slate-500 sm:col-span-1">
                       {campaign.per_live_date || adsLiveDate
                         ? "Uses the Perf Live Date in Ads details above."
@@ -588,11 +564,10 @@ export default function EditorStatusActivityDialog({
                     </p>
                   )}
 
-                  {config.hasDate && !dateInAdsDetails && (
+                  {statusNeedsDate && !dateInAdsDetails && (
                     <label className="flex flex-col gap-1.5">
                       <span className="text-[10px] font-bold text-slate-600">
-                        {config.dateLabel}
-                        {stageFieldsFor(workflowKey, status).includes(config.dateKey) && <span className="text-rose-500"> *</span>}
+                        {config.dateLabel} <span className="text-rose-500">*</span>
                       </span>
                       <input
                         type="date"
@@ -603,11 +578,26 @@ export default function EditorStatusActivityDialog({
                     </label>
                   )}
 
+                  {showCodeField && (
+                    <label className="flex flex-col gap-1.5 sm:col-span-2">
+                      <span className="text-[10px] font-bold text-slate-600">
+                        {config.codeLabel} <span className="text-rose-500">*</span>
+                        <span className="ml-1 font-medium text-slate-400">(the influencer's partnership ad code)</span>
+                      </span>
+                      <input
+                        value={stepAdsCode}
+                        maxLength={ADS_FIELD_MAX}
+                        onChange={(e) => { setStepAdsCode(e.target.value); setError(""); }}
+                        placeholder="e.g. 1202100000000"
+                        className="h-[34px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] text-slate-700 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
+                      />
+                    </label>
+                  )}
+
                   {showUrlField && (
                     <label className="flex flex-col gap-1.5 sm:col-span-2">
                       <span className="text-[10px] font-bold text-slate-600">
-                        {config.urlLabel}
-                        {stageFieldsFor(workflowKey, status).includes(config.urlKey) && <span className="text-rose-500"> *</span>}
+                        {config.urlLabel} <span className="text-rose-500">*</span>
                       </span>
                       <input
                         type="url"
@@ -668,6 +658,9 @@ export default function EditorStatusActivityDialog({
             </div>
            </fieldset>
           </form>
+          {confirmingDrop && (
+            <ConfirmDropDialog itemName="ad video" onConfirm={() => handleSubmit()} onCancel={() => setConfirmingDrop(false)} />
+          )}
         </div>
       </div>
     </div>,
