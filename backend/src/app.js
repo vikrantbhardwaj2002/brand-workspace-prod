@@ -12,7 +12,14 @@ import { buildRoutes, PUBLIC_ROUTES } from "./routes.js";
 const router = buildRoutes();
 
 // db: the async database (db/database.js); config: loadConfig(env) from config.js.
-export async function handleRequest(request, { db, config, log = console }) {
+// background(promise): runs work that the answer does not wait for (an email). On Cloudflare it is
+// ctx.waitUntil (worker.js), so the work is not cut off when the answer is sent; in Node and the
+// browser the promise simply keeps running. Its errors are logged, never sent to the user.
+export async function handleRequest(request, { db, config, log = console, background: keepRunning }) {
+  const background = (work) => {
+    const safe = Promise.resolve(work).catch((error) => log.error?.(error));
+    if (keepRunning) keepRunning(safe);
+  };
   const origin = request.headers.get("Origin");
   const cors = origin && config.corsOrigins.includes(origin)
     ? { "Access-Control-Allow-Origin": origin, "Vary": "Origin" }
@@ -34,7 +41,7 @@ export async function handleRequest(request, { db, config, log = console }) {
 
     const isPublic = PUBLIC_ROUTES.has(`${request.method} ${path.replace(/\/$/, "")}`);
     const isRead = request.method === "GET";
-    const run = (me, body = {}) => match.handler({ db, config, params: match.params, query: url.searchParams, body, me, request });
+    const run = (me, body = {}) => match.handler({ db, config, params: match.params, query: url.searchParams, body, me, request, background });
 
     let result;
     if (isPublic) {

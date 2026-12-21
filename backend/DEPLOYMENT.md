@@ -271,6 +271,64 @@ server at once; the name and roles shown on screen update at the person's next s
 
 Changing `JWT_SECRET` signs everyone out (they sign in again). Do it if the secret may have leaked.
 
+### 3.7 Email (Gmail)
+
+The API sends email through the Gmail API (`src/services/mail.js`, function `sendMail`), as one
+Gmail / Google Workspace account (currently `vikrant.bhardwaj@yesmadam.com`, shown as "Brand Workspace"). Until the steps below are done,
+nothing is sent: `sendMail` answers `"not sent"` and the rest of the app works as before.
+
+| Setting | Where | How to apply |
+|---|---|---|
+| Sender address (`MAIL_FROM`) | `backend/wrangler.toml` | `npm run cf:deploy` |
+| Sender name (`MAIL_FROM_NAME`, default "Brand Workspace") | `backend/wrangler.toml` | `npm run cf:deploy` |
+| Site address for links in emails (`SITE_URL`) | `backend/wrangler.toml` | `npm run cf:deploy` |
+| Gmail sign-in (`GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`) | Cloudflare secrets | `npx wrangler secret put <NAME>` |
+
+Setup, once (about 15 minutes, signed in to Google as the sender account):
+
+1. https://console.cloud.google.com → create a project (e.g. "Brand Workspace Mail").
+2. **APIs & Services → Library** → search **Gmail API** → **Enable**.
+3. **APIs & Services → OAuth consent screen** → User type **Internal** (Google Workspace; with a
+   personal Gmail choose External and add the sender as a test user) → fill in the app name and emails.
+   With External, also press **Publish app** (no Google review is needed for your own account):
+   while the app stays in "Testing", Google expires the refresh token after 7 days.
+4. **APIs & Services → Credentials → Create credentials → OAuth client ID** → type **Web application**,
+   authorised redirect URI `https://developers.google.com/oauthplayground` → note the client ID and secret.
+5. https://developers.google.com/oauthplayground → gear icon → tick **Use your own OAuth credentials** →
+   paste the client ID and secret → in "Input your own scopes" enter
+   `https://www.googleapis.com/auth/gmail.send` → **Authorize APIs** (sign in as the sender) →
+   **Exchange authorization code for tokens** → copy the **Refresh token**.
+6. In `backend/`, save the three values as secrets (each command asks for the value):
+   ```bash
+   npx wrangler secret put GMAIL_CLIENT_ID
+   npx wrangler secret put GMAIL_CLIENT_SECRET
+   npx wrangler secret put GMAIL_REFRESH_TOKEN
+   ```
+7. In `backend/wrangler.toml`, set `MAIL_FROM` to the sender address, then `npm run cf:deploy`.
+
+The sender is the account that signed in at step 5. `MAIL_FROM` must be that address, or one of its
+"Send mail as" addresses in Gmail settings. Gmail's own limits apply (about 2,000 emails a day on
+Google Workspace, 500 on a personal account). If the account's password changes or access is removed
+in its Google security settings, the refresh token stops working: emails then fail with "Gmail
+sign-in failed", and step 5–6 gives a new one.
+
+**Request to Live email.** When an ad video's Ad Video Status becomes Sent for performance, the API emails the
+addresses listed for the campaign's category in `REQUEST_TO_LIVE_RECIPIENTS_BY_CATEGORY` at the top of
+`src/services/adVideos.js` (a category not listed there uses its `"default"` entry; the campaign's POC is always in CC; edit them
+there, then `npm run cf:deploy`). The email is HTML (a card with
+a details table and an "Update details" button linking to `SITE_URL/editing-go-live?video=<id>`), with a
+plain-text copy for mail apps that do not show HTML. Every attempt is a row in the
+`email_log` table: Cloudflare dashboard → **Storage & Databases → D1** → `brand-workspace` → **Console**.
+`body` is the plain-text version, `body_html` the HTML version, both exactly as sent.
+Rows with `status` `failed` or `not sent` and an empty `note` still need sending: copy `to_emails`,
+`cc_emails`, `subject` and `body` into Gmail, send, then write what you did in that row's `note`.
+
+**Sending real email locally.** Create `backend/.env.local` (git-ignored, never deployed) with
+`GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `MAIL_FROM` and
+`SITE_URL=http://localhost:<frontend port>`, then in `backend/` run
+`node --env-file=.env.local src/server.js --dev`. Without that file nothing is sent locally.
+Production does not read this file: it uses the Cloudflare secrets and `wrangler.toml`.
+
 ---
 
 ## Part 4 — Backups, restore and roll back
@@ -328,6 +386,8 @@ and deploy it again (3.1).
 | `curl: (35) … handshake failure` right after the first deploy | The new workers.dev certificate is not ready | Wait 5–30 minutes. If it persists, try another network (office VPNs can block it) |
 | `{"error":{"code":"SERVER_MISCONFIGURED"}}` | `JWT_SECRET` missing or under 32 characters | `npx wrangler secret put JWT_SECRET` |
 | Browser console: "blocked by CORS policy" | The site's address is not in `CORS_ORIGINS` | Fix `backend/wrangler.toml`, then `npm run cf:deploy` |
+| Emails not arriving; `sendMail` answers "Gmail is not set up" | A Gmail secret or `MAIL_FROM` is missing | 3.7, steps 6–7 |
+| `sendMail` answers "Gmail sign-in failed (400): …invalid_grant" | The refresh token was revoked or expired | 3.7, steps 5–6 (new refresh token) |
 | Sign-in page: "Cannot reach the server" | Wrong API address in `frontend/.env.production`, or the API is down | Check `/api/v1/health`, then deploy the frontend again (3.1) |
 | `/api/v1/...` on the site answers `SERVER_MISCONFIGURED`, or returns the web page instead of JSON | The site's `API` binding is missing (`frontend/wrangler.toml`), or `frontend/functions/` was not deployed | Deploy the frontend again from `frontend/` with `npm run deploy` (3.1) |
 | Site loads blank / files 404 | `base` in `frontend/vite.config.js` is not `"/"` | Set it back to `"/"` and deploy again (3.1) |

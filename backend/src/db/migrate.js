@@ -27,7 +27,9 @@ export function migrate(db) {
   const hasAdVideos = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ad_videos'").all().length > 0;
   for (const [table, column, definition] of ADDED_COLUMNS) {
     if (hasAdVideos && column === "editor_approval_sent_to") continue;
-    if (!columnsOf(db, table).includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    const columns = columnsOf(db, table);
+    if (!columns.length) continue; // table removed by a later migration (editor_status_history: 0019)
+    if (!columns.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
   dropCampaignStatus(db);
   allowEmptyPerfStatus(db);
@@ -107,7 +109,16 @@ function dropCampaignStatus(db) {
   try {
     const rows = db.prepare(`SELECT id, modified_by FROM influencer_campaigns
       WHERE campaign_status = 'Live' AND approval_status = 'Approved'`).all();
+    // Before migrations/0027 this is approval "Live" (0027 then moves it on); after it, the draft is approved.
+    const hasStages = columnsOf(db, "influencer_campaigns").includes("approval_stage");
     for (const row of rows) {
+      if (hasStages) {
+        db.prepare(`INSERT INTO approval_history (campaign_id, stage, status, remarks, created_at, created_by, modified_at, modified_by)
+          VALUES (?, 'Shoot Aligned & Draft', 'Approved', 'Moved from the old Campaign Status column', ?, ?, ?, ?)`)
+          .run(row.id, now, row.modified_by ?? null, now, row.modified_by ?? null);
+        db.prepare("UPDATE influencer_campaigns SET approval_stage = 'Shoot Aligned & Draft', approval_status = 'Approved' WHERE id = ?").run(row.id);
+        continue;
+      }
       db.prepare(`INSERT INTO approval_history (campaign_id, status, remarks, created_at, created_by, modified_at, modified_by)
         VALUES (?, 'Live', 'Moved from the old Campaign Status column', ?, ?, ?, ?)`)
         .run(row.id, now, row.modified_by ?? null, now, row.modified_by ?? null);

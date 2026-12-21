@@ -56,7 +56,7 @@ const AD_COLUMNS = [
   { key: "campaign_id", label: "Campaign ID", type: "text" },
   { key: "influencer_name", label: "Influencer Name", type: "link", href: "profile_url" },
   { key: "ad_video", label: "Ad Video", type: "text" },
-  { key: "ads_name", label: "Ads Name", type: "text" },
+  { key: "ads_name", label: "Meta Ads Name", type: "text" },
   { key: "inf_live_date", label: "Inf Live Date", type: "dateLink", href: "video_link" },
   { key: "perf_live_date", label: "Perf Live Date", type: "dateLink", href: "editor_output_url" },
   { key: "spends", label: "Spends", type: "money" },
@@ -386,7 +386,7 @@ function CityCategoryMatrix({ matrix }) {
     <div className="max-h-[420px] overflow-auto">
       <table className="w-full border-collapse whitespace-nowrap text-[11px] [&_td]:align-middle [&_th]:align-middle">
         <thead>
-          <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-[0.045em] text-slate-500 [&>th]:sticky [&>th]:top-0 [&>th]:bg-slate-50 [&>th]:shadow-[0_1px_0_#e2e8f0]">
+          <tr className="bg-slate-50 text-[11px] font-semibold text-gray-800 [&>th]:sticky [&>th]:top-0 [&>th]:bg-slate-50 [&>th]:shadow-[0_1px_0_#e2e8f0]">
             <SortableTh sortKey="city" sort={sort} onToggle={toggle} className={`${firstCol} z-[2] py-3`}>City</SortableTh>
             <SortableTh sortKey="allOrders" sort={sort} onToggle={toggle} align="center" className={`${th} bg-brand-50/70 text-brand-700`} title="All orders of the city, whatever their status (the Order Status filter does not apply)">All Orders</SortableTh>
             {categories.map((category) => (
@@ -485,9 +485,8 @@ function ReportTable({ columns, rows, loading, error, loadingText, minWidth, sor
   const setSort = onSortChange ?? setOwnSort;
   const sortedRows = useMemo(() => sortRows(rows, columns, sort), [rows, columns, sort]);
 
-  // 10 rows a page; back to page 1 when filters or sorting change.
   const pager = usePagination(sortedRows, (row, index) => row.id ?? row.campaign_id ?? index);
-  const scroll = useVisibleRows([pager.pageRows]); // 5 rows in view, the other 5 scroll
+  const scroll = useVisibleRows([pager.pageRows]);
 
   function toggleSort(key) {
     setSort((current) => {
@@ -504,7 +503,7 @@ function ReportTable({ columns, rows, loading, error, loadingText, minWidth, sor
     <div ref={scroll.ref} style={scroll.style} className="overflow-x-auto">
       <table className={`w-full ${minWidth} border-collapse whitespace-nowrap text-left text-[11px] [&_th]:align-middle [&_td]:align-middle`}>
         <thead>
-          <tr className="bg-slate-50 text-[9px] font-bold uppercase tracking-[0.045em] text-slate-500 [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50 [&>th]:shadow-[0_1px_0_#e2e8f0]">
+          <tr className="bg-slate-50 text-[11px] font-semibold text-gray-800 [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50 [&>th]:shadow-[0_1px_0_#e2e8f0]">
             {columns.map((column) => {
               const active = sort.key === column.key;
               const align = columnAlign(column);

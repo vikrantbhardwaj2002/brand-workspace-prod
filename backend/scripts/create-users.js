@@ -18,22 +18,7 @@ import { storedPassword } from "../src/passwords.js";
 // ── Edit this list ───────────────────────────────────────────────────────────
 // A user can have several roles. Roles: influencer, influencer_lead, editor, perf_team, admin, editor_lead
 const USERS = [
-  { name: "Vikrant Bhardwaj", email: "vikrant.bhardwaj@yesmadam.com", roles: ["admin"] },
-  { name: "Ajeet Dhillon", email: "ajeet.dhillon@yesmadam.in", roles: ["editor"] },
-  { name: "Ankit Verma", email: "ankit.verma@yesmadam.in", roles: ["admin"] },
-  { name: "Chanchal", email: "chanchal@yesmadam.org", roles: ["influencer"] },
-  { name: "Leena", email: "leena@yesmadam.in", roles: ["influencer"] },
-  { name: "Nikita Mehta", email: "gunjan.singhal@yesmadam.in", roles: ["influencer"] },
-  { name: "Nitya Chawla", email: "nitya.chawla@yesmadam.in", roles: ["influencer"] },
-  { name: "Nitya Chawla", email: "nityachawlayb@gmail.com", roles: ["influencer"] },
-  { name: "Rajat Bhasin", email: "bhasin.rajat@yesmadam.com", roles: ["admin"] },
-  { name: "Richa Arora", email: "richa.arora@yesmadam.org", roles: ["influencer_lead"] },
-  { name: "Ruchi Pandey", email: "ruchi.pandey@yesmadam.in", roles: ["influencer_lead"] },
-  { name: "Saumya Sharma", email: "saumya.sharma@yesmadam.in", roles: ["influencer"] },
-  { name: "Shruti Shelot", email: "shruti.shelot@yesmadam.in", roles: ["influencer"] },
-  { name: "Surabhi Pandey", email: "surabhi.pandey@yesmadam.in", roles: ["influencer"] },
-  { name: "Kashish Handa", email: "kashish.handa@yesmadam.in", roles: ["influencer_lead"] },
-  { name: "Performance team", email: "perf@yesmadam.com", roles: ["perf_team"] },
+  { name: "Prince Ojha", email: "prince.ojha@yesmadam.org", roles: ["influencer"] },
 ];
 
 const ROLES = ["influencer", "influencer_lead", "editor", "editor_lead", "perf_team", "admin"];

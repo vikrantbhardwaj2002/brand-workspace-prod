@@ -4,6 +4,7 @@ import Sidebar from "./components/Sidebar";
 import Footer from "./components/Footer";
 import Home from "./pages/Home";
 import AddInfluencerCampaign from "./pages/AddInfluencerCampaign";
+import EditCampaign from "./pages/EditCampaign";
 import EditingGoLive from "./pages/EditingGoLive";
 import PipelineSummary from "./pages/PipelineSummary";
 import InfluencerPerformance from "./pages/InfluencerPerformance";
@@ -141,8 +142,9 @@ export default function App() {
   else if (pathname === "/influencer-performance") page = <InfluencerPerformance />;
   else if (pathname === "/agency-details") page = <AgencyDetails />;
   else if (pathname === "/categories-services") page = <CategoriesServices />;
+  else if (/^\/edit-campaign\/\d+$/.test(pathname)) page = <EditCampaign campaignId={pathname.split("/").pop()} onNavigate={navigate} />;
 
-  const pageTitle = routeTitles[pathname] || "Brand Workspace";
+  const pageTitle = routeTitles[pathname] || (pathname.startsWith("/edit-campaign/") ? "Edit Campaign" : "Brand Workspace");
 
   // Every app route below is protected: unauthenticated users are redirected
   // to /login by ProtectedRoute.
@@ -159,7 +161,8 @@ export default function App() {
         />
         <div className="flex min-h-screen min-w-0 flex-1 flex-col">
           <Header title={pageTitle} onMenuClick={() => setMobileOpen(true)} onNavigate={navigate} />
-          <main className="min-w-0 flex-1 overflow-x-hidden">{page}</main>
+          {/* overflow-x-clip (not hidden): it must not become a scroll box, so sticky parts of a page (Edit Campaign's section menu) stick to the window. */}
+          <main className="min-w-0 flex-1 overflow-x-clip">{page}</main>
           <Footer />
         </div>
       </div>

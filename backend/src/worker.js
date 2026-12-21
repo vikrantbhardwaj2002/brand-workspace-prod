@@ -8,13 +8,14 @@ import { fromD1 } from "./db/database.js";
 import { jsonResponse } from "./http.js";
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     // A Worker has no start-up step that could refuse to run, so the check happens per request.
     const problem = startupProblem(env, { devMode: false });
     if (problem) {
       console.error(`Not serving: ${problem}`);
       return jsonResponse(500, { error: { code: "SERVER_MISCONFIGURED", message: "The server is not set up correctly." } });
     }
-    return handleRequest(request, { db: fromD1(env.DB), config: loadConfig(env) });
+    // ctx.waitUntil keeps background work (e.g. an email) running after the answer has been sent.
+    return handleRequest(request, { db: fromD1(env.DB), config: loadConfig(env), background: (work) => ctx.waitUntil(work) });
   },
 };

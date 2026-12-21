@@ -1,12 +1,12 @@
 // Home "Export Excel": what goes in the two tabs. The file itself is written by utils/excel.js.
 //
 //   Campaigns — one row per campaign: the columns the table shows (Campaign ID, fixed columns, the
-//               view's columns), then Posts / Posts live / Posts overdue.
+//               view's columns), then Posts / Posts live.
 //   Posts     — one row per post of those same campaigns, all post fields. Linked by Campaign ID.
 //               Not cut by the view (a view chooses campaign columns, not post columns).
 //
 // Campaign cost lives only on the Campaigns tab, so adding up the Posts tab never double-counts it.
-import { DELIVERY_LABELS, deliverySummary, postDeliveryState, todayIso } from "./postDelivery";
+import { DELIVERY_LABELS, deliverySummary, postDeliveryState } from "./postDelivery";
 
 // How a campaign column is written in Excel (see utils/excel.js). Anything not listed is text,
 // except numeric fields, which the caller marks as "number".
@@ -23,12 +23,11 @@ const campaignColumnType = (id, numeric) => CAMPAIGN_COLUMN_TYPES[id] ?? (numeri
 const POSTS_SUMMARY_COLUMNS = [
   { id: "posts_count", header: "Posts", value: (d) => d.total },
   { id: "posts_live", header: "Posts live", value: (d) => d.live },
-  { id: "posts_overdue", header: "Posts overdue", value: (d) => d.overdue },
 ];
 
 // The Campaigns tab. `columns` = [{ id, header, numeric }] as the table shows them;
 // `valueOf(id, campaign)` = the raw value of a column (the view knows how to work out its metrics).
-export function campaignsSheet(campaigns, columns, valueOf, today = todayIso()) {
+export function campaignsSheet(campaigns, columns, valueOf) {
   const summary = POSTS_SUMMARY_COLUMNS.filter((extra) => !columns.some((column) => column.id === extra.id));
   return {
     name: "Campaigns",
@@ -37,7 +36,7 @@ export function campaignsSheet(campaigns, columns, valueOf, today = todayIso()) 
       ...summary.map(({ header }) => ({ header, type: "number" })),
     ],
     rows: campaigns.map((c) => {
-      const delivery = deliverySummary(c.posts, today);
+      const delivery = deliverySummary(c.posts);
       return [...columns.map(({ id }) => valueOf(id, c)), ...summary.map((extra) => extra.value(delivery))];
     }),
   };
@@ -49,9 +48,9 @@ const POST_COLUMNS = [
   { header: "Post", type: "id", value: (c, p) => p.post_no },
   { header: "Platform", value: (c, p) => p.platform },
   { header: "Type", value: (c, p) => p.post_type },
-  { header: "Due date", type: "date", value: (c, p) => p.due_date },
   { header: "Live date", type: "date", value: (c, p) => p.live_date },
-  { header: "Status", value: (c, p, today) => DELIVERY_LABELS[postDeliveryState(p, today)] },
+  { header: "Post status", value: (c, p) => p.post_status },
+  { header: "Status", value: (c, p) => DELIVERY_LABELS[postDeliveryState(p)] },
   { header: "Profile URL", type: "link", value: (c, p) => p.profile_url },
   { header: "Followers", type: "number", value: (c, p) => p.follower_count },
   { header: "Views", type: "number", value: (c, p) => p.views },
@@ -66,10 +65,10 @@ const POST_COLUMNS = [
 ];
 
 // The Posts tab for these campaigns.
-export function postsSheet(campaigns, today = todayIso()) {
+export function postsSheet(campaigns) {
   return {
     name: "Posts",
     columns: POST_COLUMNS.map(({ header, type }) => ({ header, type })),
-    rows: campaigns.flatMap((c) => (c.posts ?? []).map((p) => POST_COLUMNS.map((column) => column.value(c, p, today)))),
+    rows: campaigns.flatMap((c) => (c.posts ?? []).map((p) => POST_COLUMNS.map((column) => column.value(c, p)))),
   };
 }

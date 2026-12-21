@@ -14,6 +14,17 @@ export function loadConfig(env = {}) {
     corsOrigins: (env.CORS_ORIGINS || "http://localhost:5173,http://localhost:63341")
       .split(",").map((s) => s.trim()).filter(Boolean),
     apiPrefix: "/api/v1",
+    // Email through Gmail (services/mail.js). Missing values = nothing is sent ("not sent"), nothing breaks.
+    // GMAIL_* are secrets (npx wrangler secret put …); MAIL_FROM / MAIL_FROM_NAME / SITE_URL are in wrangler.toml.
+    mail: {
+      clientId: env.GMAIL_CLIENT_ID || "",
+      clientSecret: env.GMAIL_CLIENT_SECRET || "",
+      refreshToken: env.GMAIL_REFRESH_TOKEN || "",
+      from: (env.MAIL_FROM || "").trim(),
+      fromName: (env.MAIL_FROM_NAME || "Brand Workspace").trim(),
+      // Links in emails point here. Default: the first allowed frontend address.
+      siteUrl: (env.SITE_URL || (env.CORS_ORIGINS || "http://localhost:5173").split(",")[0]).trim().replace(/\/+$/, ""),
+    },
   };
 }
 

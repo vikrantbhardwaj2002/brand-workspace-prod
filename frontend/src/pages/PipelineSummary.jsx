@@ -7,7 +7,7 @@ import {
   updateAdVideoAds,
 } from "../utils/api";
 import { useAuth } from "../context/AuthContext";
-import Pagination, { usePagination, useVisibleRows } from "../components/Pagination";
+import Pagination, { usePagination, useVisibleRows, useFillWindowHeight, useRememberedPageSize } from "../components/Pagination";
 import { SortableTh, useTableSort } from "../components/SortableHeader";
 import { downloadCsv } from "../utils/csv";
 import { dateParts } from "../utils/dateParts";
@@ -20,16 +20,17 @@ import {
   isAdsLive,
   inApprovalPipeline,
   adVideoCounts,
+  isDirectAdVideo,
   APPROVAL_STATUS,
-  EDITOR_STATUS,
-  PERF_STATUS,
+  VIDEO_STATUS,
+  approvalLabel,
 } from "../utils/workflows";
 import ApprovalDialog from "../components/ApprovalDialog";
 import EditorStatusActivityDialog from "../components/EditorStatusActivityDialog";
 import { SearchableMultiSelect } from "../components/SearchableFilter";
 
 /*
- * Pipeline Summary — where every campaign stands in approval, editor and perf, and who acts next.
+ * Pipeline Summary — where every campaign stands in approval and its ad videos, and who acts next.
  * Data: GET /pipeline-summary (one slim row per campaign). Filtering and totals happen here, so
  * changing a filter never calls the API. Which statuses each count includes comes from
  * workflows.js (STATUS_GROUPS and the is… helpers), never from this file.
@@ -44,28 +45,23 @@ const CURRENT_YEAR = String(new Date().getFullYear());
 const DEFAULT_STUCK_DAYS = 3;
 
 const APPROVAL_GROUPS = STATUS_GROUPS.approval;
-const EDITOR_GROUPS = STATUS_GROUPS.editor;
+const EDITOR_GROUPS = STATUS_GROUPS.video;
 const approvalGroupOf = (r) => statusGroup(r, "approval");
-const editorGroupOf = (r) => statusGroup(r, "editor");
+const editorGroupOf = (r) => statusGroup(r, "video");
 
-// A campaign's ad videos as rows of their own: the campaign's fields plus that video's editor / perf fields.
-// They have no `ad_videos`, so the shared helpers read the video's own statuses.
+// A campaign's ad videos as rows of their own: the campaign's fields plus that video's own fields.
+// They have no `ad_videos`, so the shared helpers read the video's own Ad Video Status.
 const videoRows = (r) => (r.ad_videos ?? []).map(({ id, ...video }) => {
   const { ad_videos: _videos, ...campaign } = r;
   return { ...campaign, ...video, id: `${r.id}-AV${video.video_no}`, campaign_id: r.id, video_id: id };
 });
 const hasEditor = (r) => (r.ad_videos ? r.ad_videos.some((v) => v.editor_assigned_to) : Boolean(r.editor_assigned_to));
-const editorLabel = (r) => {
-  if (!r.ad_videos) return r.editor_status;
+// An ad video row: its Ad Video Status. A campaign row: "2 of 3 ready · 1 live" (ready = editing done).
+const videoLabel = (r) => {
+  if (!r.ad_videos) return r.video_status;
   if (!r.ad_videos.length) return "";
-  const { total, ready } = adVideoCounts(r.ad_videos);
-  return total ? `${ready} of ${total} ready` : EDITOR_STATUS.DROPPED;
-};
-const perfLabel = (r) => {
-  if (!r.ad_videos) return r.perf_team_status;
-  if (!r.ad_videos.length) return "";
-  const { total, live } = adVideoCounts(r.ad_videos);
-  return total ? `${live} of ${total} live` : EDITOR_STATUS.DROPPED;
+  const { total, ready, live } = adVideoCounts(r.ad_videos);
+  return total ? `${ready} of ${total} ready · ${live} live` : VIDEO_STATUS.DROPPED;
 };
 
 // Blank values get their own bucket so every table's Total row still equals Profiles submitted.
@@ -101,6 +97,8 @@ function badgeClass(status) {
     case "approved":
     case "closed":
       return "bg-emerald-50 text-emerald-700 ring-emerald-200";
+    case "sent for performance":
+      return "bg-teal-50 text-teal-700 ring-teal-200";
     case "live":
       return "bg-green-100 text-green-800 ring-green-300";
     case "wip":
@@ -122,9 +120,9 @@ function badgeClass(status) {
   }
 }
 
-function Badge({ status }) {
+function Badge({ status, tone = status }) {
   return (
-    <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${badgeClass(status)}`}>
+    <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${badgeClass(tone)}`}>
       {status || "—"}
     </span>
   );
@@ -165,6 +163,8 @@ function summarize(rows) {
 /* ── Needs Action: one item per waiting point (a campaign can wait at several) ── */
 
 const ROLE_LABEL = { perf_team: "Perf team", influencer_lead: "Influencer lead" };
+// Ad Video Statuses at which the video is with its editor (`by: ["editor"]` in workflows.js).
+const WITH_EDITOR = [VIDEO_STATUS.PENDING, VIDEO_STATUS.WIP, VIDEO_STATUS.CHANGES_REQUESTED, VIDEO_STATUS.EDITOR_CHANGED, VIDEO_STATUS.REJECTED];
 
 function needsActionItems(rows) {
   const items = [];
@@ -173,40 +173,38 @@ function needsActionItems(rows) {
   };
   for (const r of rows) {
     const a = r.approval_status;
-    // Rejected or Dropped campaigns are finished: nobody needs to act on them.
-    if (a === APPROVAL_STATUS.REJECTED || a === APPROVAL_STATUS.DROPPED) continue;
+    const where = approvalLabel(r); // "Negotiation · Sent for approval"
+    // Dropped campaigns are finished: nobody needs to act on them.
+    if (a === APPROVAL_STATUS.DROPPED) continue;
 
     if (a === APPROVAL_STATUS.PENDING || a === APPROVAL_STATUS.CHANGES_REQUESTED) {
-      add(r, { stage: `Approval · ${a}`, actor: pocOf(r), since: r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" });
+      add(r, { stage: `Approval · ${where}`, actor: pocOf(r), since: r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" });
     } else if (a === APPROVAL_STATUS.SENT_FOR_APPROVAL) {
       add(r, r.approval_sent_to
-        ? { stage: "Approval · Sent for approval", actor: r.approval_sent_to, since: r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" }
-        : { stage: "Approval · Sent for approval", actor: ROLE_LABEL.influencer_lead, actorRole: "influencer_lead", since: r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" });
-    } else if (a === APPROVAL_STATUS.APPROVED) {
-      add(r, { stage: "Approved · not live", actor: pocOf(r), since: r.approved_date || r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" });
+        ? { stage: `Approval · ${where}`, actor: r.approval_sent_to, since: r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" }
+        : { stage: `Approval · ${where}`, actor: ROLE_LABEL.influencer_lead, actorRole: "influencer_lead", since: r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" });
+    } else if (a === APPROVAL_STATUS.APPROVED && !isLive(r)) {
+      add(r, { stage: "Draft approved · no post live", actor: pocOf(r), since: r.approved_date || r.approval_since, sentBack: r.approval_sent_back, dialog: "approval" });
     }
 
-    // Each ad video waits on its own person. A campaign without ad videos needs nothing here.
+    // Each ad video waits on its own person, by its Ad Video Status. Live and Dropped are final: nobody acts.
+    // The perf team does not wait for the influencer's post to be live. A campaign without ad videos needs nothing here.
     for (const v of videoRows(r)) {
       const name = `Ad Video ${v.video_no}`;
-      const addVideo = (item) => add(v, { ...item, label: name });
-      const e = v.editor_status;
-      if (e !== EDITOR_STATUS.CLOSED && e !== EDITOR_STATUS.DROPPED && !v.editor_assigned_to) {
-        addVideo({ stage: "No editor assigned", actor: ROLE_LABEL.influencer_lead, actorRole: "influencer_lead", since: v.editor_since, sentBack: 0, dialog: "editor" });
-      } else if (e === EDITOR_STATUS.PENDING || e === EDITOR_STATUS.WIP || e === EDITOR_STATUS.CHANGES_REQUESTED || e === EDITOR_STATUS.EDITOR_CHANGED) {
-        addVideo({ stage: `Editor · ${e}`, actor: v.editor_assigned_to, since: v.editor_since, sentBack: v.editor_sent_back, dialog: "editor" });
-      } else if (e === EDITOR_STATUS.SENT_FOR_APPROVAL) {
+      const s = v.video_status;
+      const addVideo = (item) => add(v, { since: v.status_since, sentBack: v.sent_back, dialog: "video", ...item, label: name });
+      if (isDirectAdVideo(v) && s === VIDEO_STATUS.REJECTED) {
+        addVideo({ stage: "Direct · Rejected (fix the Meta Ads Code)", actor: ROLE_LABEL.influencer_lead, actorRole: "influencer_lead" });
+      } else if (WITH_EDITOR.includes(s) && !v.editor_assigned_to) {
+        addVideo({ stage: "No editor assigned", actor: ROLE_LABEL.influencer_lead, actorRole: "influencer_lead", sentBack: 0 });
+      } else if (WITH_EDITOR.includes(s)) {
+        addVideo({ stage: `Editor · ${s}`, actor: v.editor_assigned_to });
+      } else if (s === VIDEO_STATUS.SENT_FOR_APPROVAL) {
         addVideo(v.editor_approval_sent_to
-          ? { stage: "Editor · Sent for approval", actor: v.editor_approval_sent_to, since: v.editor_since, sentBack: v.editor_sent_back, dialog: "editor" }
-          : { stage: "Editor · Sent for approval", actor: ROLE_LABEL.influencer_lead, actorRole: "influencer_lead", since: v.editor_since, sentBack: v.editor_sent_back, dialog: "editor" });
-      }
-
-      // Perf exists only after editor status is Closed. It does not wait for the influencer's post to be live.
-      const p = v.perf_team_status;
-      if (p === PERF_STATUS.REJECTED && e === EDITOR_STATUS.CLOSED) {
-        addVideo({ stage: "Perf · Rejected", actor: ROLE_LABEL.perf_team, actorRole: "perf_team", since: v.perf_since, sentBack: v.perf_sent_back, dialog: "perf" });
-      } else if (e === EDITOR_STATUS.CLOSED && p === PERF_STATUS.PENDING) {
-        addVideo({ stage: "Ready for ads", actor: ROLE_LABEL.perf_team, actorRole: "perf_team", since: v.perf_since, sentBack: v.perf_sent_back, dialog: "perf" });
+          ? { stage: "Sent for approval", actor: v.editor_approval_sent_to }
+          : { stage: "Sent for approval", actor: ROLE_LABEL.influencer_lead, actorRole: "influencer_lead" });
+      } else if (s === VIDEO_STATUS.SENT_FOR_PERFORMANCE) {
+        addVideo({ stage: "Sent for performance", actor: ROLE_LABEL.perf_team, actorRole: "perf_team" });
       }
     }
   }
@@ -217,8 +215,10 @@ function needsActionItems(rows) {
 function toneOf(item) {
   const r = item.row;
   if (item.dialog === "approval") return STAGE_COLOR[approvalGroupOf(r)] ?? STAGE_COLOR.dropped;
-  if (item.dialog === "editor") return r.editor_assigned_to ? EDITOR_COLOR[editorGroupOf(r)] ?? STAGE_COLOR.dropped : STAGE_COLOR.dropped;
-  return r.perf_team_status === PERF_STATUS.REJECTED ? STAGE_COLOR.rejected : STAGE_COLOR.live;
+  // Ad video: Rejected in red, "No editor assigned" grey, else the colour of its editing stage.
+  if (r.video_status === VIDEO_STATUS.REJECTED) return STAGE_COLOR.rejected;
+  if (item.stage === "No editor assigned") return STAGE_COLOR.dropped;
+  return EDITOR_COLOR[editorGroupOf(r)] ?? STAGE_COLOR.dropped;
 }
 
 /* ── Small UI pieces ────────────────────────────────────────────────────── */
@@ -286,7 +286,7 @@ function SummaryTable({ firstLabel, groups, columns, onDrill, minWidth = 960 }) 
       <div className="overflow-x-auto px-4 sm:px-5">
         <table className="w-full border-collapse text-center text-[11px]" style={{ minWidth }}>
           <thead>
-            <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg">
+            <tr className="bg-brand-50/80 text-[11px] font-semibold text-gray-800 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg">
               <SortableTh sortKey="__label" sort={sort} onToggle={toggle} align="center" className="whitespace-nowrap px-3 py-2 text-center">
                 {firstLabel}
               </SortableTh>
@@ -441,7 +441,7 @@ function StageBars({ bars, firstLabel, groups, columns, onDrill }) {
     <div className="overflow-x-auto px-4 pb-5 sm:px-5">
       <table className="w-full min-w-[720px] border-collapse text-[11px]">
         <thead>
-          <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg">
+          <tr className="bg-brand-50/80 text-[11px] font-semibold text-gray-800 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg">
             <SortableTh sortKey="__label" sort={sort} onToggle={toggle} className="px-3 py-2 text-left">{firstLabel}</SortableTh>
             <SortableTh sortKey="__total" sort={sort} onToggle={toggle} align="center" className="px-3 py-2 text-center">{bars.totalHeader}</SortableTh>
             <SortableTh sortKey="__total" sort={sort} onToggle={toggle} className="px-3 py-2 text-left" title="The bar splits the total by stage; its length compares rows.">{bars.header}</SortableTh>
@@ -519,12 +519,11 @@ function ProfilesDialog({ title, rows, onClose }) {
       return year ? `${year}-${month}-${String(r.date).slice(8, 10) || "00"}` : r.date;
     }
     if (key === "amount") return r.amount === "" || r.amount == null ? null : Number(r.amount);
-    if (key === "editor_status") return editorLabel(r);
-    if (key === "perf_team_status") return perfLabel(r);
+    if (key === "video_status") return videoLabel(r);
     return r[key];
   });
   const pager = usePagination(sortedRows, (r) => r.id);
-  const scroll = useVisibleRows([pager.pageRows]); // 5 rows in view, the other 5 scroll
+  const scroll = useVisibleRows([pager.pageRows]);
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape") onClose(); };
     document.addEventListener("keydown", onKey);
@@ -549,14 +548,13 @@ function ProfilesDialog({ title, rows, onClose }) {
         <div ref={scroll.ref} style={scroll.style} className="overflow-x-auto px-5 py-3">
           <table className="w-full min-w-[760px] border-collapse text-center text-[11px]">
             <thead>
-              <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-[#f5f3ff]">
+              <tr className="bg-brand-50/80 text-[11px] font-semibold text-gray-800 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-[#f5f3ff]">
                 <SortableTh sortKey="influencer_name" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Profile</SortableTh>
                 <SortableTh sortKey="date" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Date</SortableTh>
                 <SortableTh sortKey="category" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Category</SortableTh>
                 <SortableTh sortKey="poc" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">POC</SortableTh>
                 <SortableTh sortKey="approval_status" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Approval</SortableTh>
-                <SortableTh sortKey="editor_status" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Editor</SortableTh>
-                <SortableTh sortKey="perf_team_status" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Perf</SortableTh>
+                <SortableTh sortKey="video_status" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Ad Video Status</SortableTh>
                 <SortableTh sortKey="amount" sort={sort} onToggle={toggle} align="center" className="px-2 py-1.5">Total cost</SortableTh>
               </tr>
             </thead>
@@ -567,9 +565,8 @@ function ProfilesDialog({ title, rows, onClose }) {
                   <td className="px-2 py-1.5 text-slate-600">{r.date || "—"}</td>
                   <td className="px-2 py-1.5 text-slate-600">{categoryOf(r)}</td>
                   <td className="px-2 py-1.5 text-slate-600">{pocOf(r)}</td>
-                  <td className="px-2 py-1.5"><Badge status={r.approval_status} /></td>
-                  <td className="px-2 py-1.5"><Badge status={editorLabel(r)} /></td>
-                  <td className="px-2 py-1.5"><Badge status={perfLabel(r)} /></td>
+                  <td className="px-2 py-1.5"><Badge status={approvalLabel(r)} tone={r.approval_status} /></td>
+                  <td className="px-2 py-1.5"><Badge status={videoLabel(r)} /></td>
                   <td className="px-2 py-1.5 text-slate-700">{money(r.amount)}</td>
                 </tr>
               ))}
@@ -594,16 +591,16 @@ const submittedColumn = {
   value: (s) => s.submitted, filter: () => true,
 };
 const livePctColumn = {
-  key: "livePct", label: "Live rate", tip: "Live ÷ (Approved + Live).",
+  key: "livePct", label: "Live rate", tip: "Profiles with a live post ÷ profiles whose draft is approved.",
   value: (s) => (s.approved ? s.live / s.approved : null),
   format: (_, s) => pct(s.live, s.approved),
 };
 const approvedCostColumn = {
-  key: "approvedAmount", label: "Approved profile total cost", tip: "Influencer fee + agency fee + other cost, for Approved + Live profiles.",
+  key: "approvedAmount", label: "Approved profile total cost", tip: "Influencer fee + agency fee + other cost, for profiles whose draft is approved.",
   value: (s) => s.approvedAmount, format: money,
 };
 const liveCostColumn = {
-  key: "liveAmount", label: "Live profile total cost", tip: "Influencer fee + agency fee + other cost, for Live profiles.",
+  key: "liveAmount", label: "Live profile total cost", tip: "Influencer fee + agency fee + other cost, for profiles with a live post.",
   value: (s) => s.liveAmount, format: money,
 };
 
@@ -614,7 +611,6 @@ const CATEGORY_COLUMNS = [
   approvalColumn("waiting_live"),
   approvalColumn("live"),
   livePctColumn,
-  approvalColumn("rejected"),
   approvalColumn("dropped"),
   approvedCostColumn,
   liveCostColumn,
@@ -627,21 +623,20 @@ const POC_COLUMNS = [
   approvalColumn("waiting_live"),
   approvalColumn("live"),
   {
-    key: "editorAssigned", label: "Editor assigned", tip: "Of the Approved + Live profiles, how many have an editor on at least one ad video.",
+    key: "editorAssigned", label: "Editor assigned", tip: "Of the profiles whose draft is approved, how many have an editor on at least one ad video.",
     value: (s) => s.editorAssigned, filter: (r) => isApproved(r) && hasEditor(r),
   },
   {
-    key: "adsLive", label: "Ads live", tip: "Profiles with at least one ad video whose perf status is Live.",
+    key: "adsLive", label: "Ads live", tip: "Profiles with at least one ad video whose Ad Video Status is Live.",
     value: (s) => s.adsLive, filter: (r) => isAdsLive(r),
   },
-  approvalColumn("rejected"),
   approvalColumn("dropped"),
   approvedCostColumn,
   liveCostColumn,
 ];
 
 const adsLiveColumn = {
-  key: "adsLive", label: "Ads live", tip: "Profiles with at least one ad video whose perf status is Live.",
+  key: "adsLive", label: "Ads live", tip: "Profiles with at least one ad video whose Ad Video Status is Live.",
   value: (s) => s.adsLive, filter: (r) => isAdsLive(r),
 };
 const CATEGORY_CHART_COLUMNS = [approvalColumn("live"), livePctColumn, approvedCostColumn, liveCostColumn];
@@ -775,11 +770,11 @@ export default function PipelineSummary() {
       .filter((i) => !actorFilters.length || actorFilters.includes(i.actor))
       .sort((a, b) => (b.days ?? -1) - (a.days ?? -1));
   }, [allItems, daysFilter, threshold, stageFilters, actorFilters]);
-  // 10 rows a page (client side); back to page 1 when the filters change.
   // Click a column name to sort; sorted before paging. Unsorted = Days waiting, highest first.
   const itemsSort = useTableSort(items, (i, key) => (key === "profile" ? i.row.influencer_name : i[key]));
-  const itemsPager = usePagination(itemsSort.sortedRows, (item) => item.key);
-  const itemsScroll = useVisibleRows([itemsPager.pageRows]); // 5 rows in view, the other 5 scroll
+  const [itemsPageSize, setItemsPageSize] = useRememberedPageSize("pipeline-needs-action");
+  const itemsPager = usePagination(itemsSort.sortedRows, (item) => item.key, itemsPageSize);
+  const itemsScroll = useFillWindowHeight([itemsPager.pageRows]);
 
 
 
@@ -810,7 +805,7 @@ export default function PipelineSummary() {
   }
 
   // Activities go through the Home endpoints; then the dialog and the summary are refreshed.
-  // `activity` already carries any stage fields (e.g. "Live" → live_date + video_link).
+  // `activity` already carries any stage fields (e.g. Negotiation → post_fees).
   async function addApprovalActivity(activity) {
     const id = dialog.campaign.id;
     await addCampaignActivity(id, "approval", activity);
@@ -818,6 +813,7 @@ export default function PipelineSummary() {
     setDialog((d) => (d ? { ...d, campaign: fresh } : d));
     load();
   }
+
 
   async function addStatusActivity(activity) {
     const id = dialog.campaign.id;
@@ -827,7 +823,7 @@ export default function PipelineSummary() {
     load();
   }
 
-  // Ads Name / Ads Code (perf dialog): the perf status stays the same.
+  // Ads Name / Perf Live Date (the dialog's Ads details): the Ad Video Status stays the same.
   async function saveAds(ads) {
     const id = dialog.campaign.id;
     await updateAdVideoAds(dialog.videoId, ads);
@@ -859,27 +855,27 @@ export default function PipelineSummary() {
       delta: delta((s) => s.submitted), rows: filtered,
     },
     {
-      label: "Approved", tip: "Approval = Approved or Live.", accent: "bg-emerald-400",
+      label: "Approved", tip: "Every stage approved: Shoot Aligned & Draft · Approved (live or not).", accent: "bg-emerald-400",
       value: summary.approved, sub: `${money(summary.approvedAmount)} total cost`,
       delta: delta((s) => s.approved), rows: filtered.filter(isApproved),
     },
     {
-      label: "Live", tip: "Approval = Live (post is up). % = Live ÷ (Approved + Live).", accent: "bg-green-500",
+      label: "Live", tip: "At least one post is live. % = Live ÷ Approved.", accent: "bg-green-500",
       value: summary.live, sub: `${pct(summary.live, summary.approved)} of approved`,
       delta: delta((s) => s.live), rows: filtered.filter(isLive),
     },
     {
-      label: "In approval pipeline", tip: `Approval = Pending, Changes Requested or Sent for approval. Stuck = waiting more than ${threshold} days.`,
+      label: "In approval pipeline", tip: `Pending, Changes Requested or Sent for approval at any stage. Stuck = waiting more than ${threshold} days.`,
       accent: "bg-amber-400",
       value: summary.pipeline, sub: `${stuckCount} stuck > ${threshold} days`,
       delta: delta((s) => s.pipeline), rows: pipelineRows,
     },
     {
-      label: "Dropped / Rejected", tip: "Approval = Dropped or Rejected.", accent: "bg-rose-400",
-      value: summary.approval.dropped + summary.approval.rejected,
-      sub: `${summary.approval.dropped} dropped · ${summary.approval.rejected} rejected · ${summary.droppedAfterApproval} after approval`,
-      delta: delta((s) => s.approval.dropped + s.approval.rejected),
-      rows: filtered.filter((r) => ["dropped", "rejected"].includes(approvalGroupOf(r))),
+      label: "Dropped", tip: "Dropped at any stage.", accent: "bg-rose-400",
+      value: summary.approval.dropped,
+      sub: `${summary.droppedAfterApproval} after the draft was approved`,
+      delta: delta((s) => s.approval.dropped),
+      rows: filtered.filter((r) => approvalGroupOf(r) === "dropped"),
     },
   ];
 
@@ -1008,13 +1004,13 @@ export default function PipelineSummary() {
           <div ref={itemsScroll.ref} style={itemsScroll.style} className="overflow-x-auto px-4 pb-5 sm:px-5">
             <table className="w-full min-w-[760px] border-collapse text-center text-[11px]">
               <thead>
-                <tr className="bg-brand-50/80 text-[10px] font-semibold text-slate-600 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-[#f5f3ff]">
+                <tr className="bg-brand-50/80 text-[11px] font-semibold text-gray-800 [&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-[#f5f3ff]">
                   <SortableTh sortKey="profile" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2">Profile</SortableTh>
                   <SortableTh sortKey="stage" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2">Stage</SortableTh>
                   <SortableTh sortKey="actor" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2">Waiting on</SortableTh>
                   <SortableTh sortKey="since" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2">Waiting since</SortableTh>
                   <SortableTh sortKey="days" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2" title="Today minus Waiting since, in whole days.">Days waiting</SortableTh>
-                  <SortableTh sortKey="sentBack" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2" title="Times this stage was sent back (Changes Requested; editor also Sent for approval → WIP; perf Rejected).">Times sent back</SortableTh>
+                  <SortableTh sortKey="sentBack" sort={itemsSort.sort} onToggle={itemsSort.toggle} align="center" className="px-3 py-2" title="Times this stage was sent back (approval: Changes Requested; ad video: Changes Requested or Rejected).">Times sent back</SortableTh>
                 </tr>
               </thead>
               <tbody>
@@ -1055,7 +1051,7 @@ export default function PipelineSummary() {
               </tbody>
             </table>
           </div>
-          <Pagination pager={itemsPager} label="profiles" />
+          <Pagination pager={itemsPager} label="profiles" pageSizeControl={{ value: itemsPageSize, onChange: setItemsPageSize }} />
         </>
       </Panel>
 

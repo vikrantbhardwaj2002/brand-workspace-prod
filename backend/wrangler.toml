@@ -14,6 +14,12 @@ mode = "smart"
 # The frontend's address on Cloudflare Pages (no path, no trailing slash). Comma separated for more than one.
 CORS_ORIGINS = "https://ym-brand.pages.dev"
 TOKEN_TTL_SECONDS = "86400"
+# Email through Gmail (src/services/mail.js). The Gmail sign-in values are secrets, never here:
+#   npx wrangler secret put GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET / GMAIL_REFRESH_TOKEN
+# Until they and MAIL_FROM are set, no email is sent (sendMail answers "not sent"). Steps: DEPLOYMENT.md, "Email (Gmail)".
+MAIL_FROM = "vikrant.bhardwaj@yesmadam.com"   # the Gmail / Workspace address the secrets belong to (or one of its "Send mail as" aliases)
+MAIL_FROM_NAME = "Brand Workspace"
+SITE_URL = "https://ym-brand.pages.dev"
 
 [[d1_databases]]
 binding = "DB"                       # the Worker reads it as env.DB

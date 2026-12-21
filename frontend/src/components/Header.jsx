@@ -22,7 +22,7 @@ export default function Header({ title, onMenuClick, onNavigate }) {
   }
 
   return (
-    <header className="sticky top-0 z-20 flex h-[62px] min-h-[62px] items-center justify-between gap-4 border-b border-slate-200 bg-white px-3.5 sm:px-5 md:h-[72px] md:min-h-[72px] md:px-7">
+    <header data-app-top-bar className="sticky top-0 z-20 flex h-[62px] min-h-[62px] items-center justify-between gap-4 border-b border-slate-200 bg-white px-3.5 sm:px-5 md:h-[72px] md:min-h-[72px] md:px-7">
       <div className="flex min-w-0 items-center gap-3.5">
         <button
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50 md:hidden"

@@ -4,7 +4,10 @@ import { createPortal } from "react-dom";
 // Filter dropdowns with a search box at the top of the list (used by every filter dropdown except
 // Home's, which is plain DOM code in Home.jsx and has its own search box).
 //
-//   <SearchableMultiSelect>  ticked values; nothing ticked = all
+//   <SearchableMultiSelect>  ticked values; nothing picked = all, shown with every option ticked so one
+//                            or two can be unticked (ticking every option goes back to all). Unticking
+//                            "All" (or the last option) unticks everything so one or two can be ticked;
+//                            until then it still means all, and closing the menu shows "All" again.
 //
 // options: ["Delhi", …] or [[value, label], …] or [{ value, label }, …].
 // triggerClass styles the closed button so each page keeps its own look.
@@ -50,12 +53,20 @@ function useDropdown() {
 // The menu is drawn in <body> (a portal) with fixed position under its button, so cards with
 // overflow:hidden cannot cut it off. It follows the button on scroll / resize, opens upward when
 // there is no room below and never runs past the right edge of the window.
+// False once the page has scrolled the button under the top bar, the sidebar or anything else.
+function isUncovered(element, rect) {
+  const pointOnTop = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  return Boolean(pointOnTop && element.contains(pointOnTop));
+}
+
 function Menu({ dropdown, children }) {
   const [style, setStyle] = useState(null);
   useLayoutEffect(() => {
     const place = () => {
-      const rect = dropdown.triggerRef.current?.getBoundingClientRect();
+      const trigger = dropdown.triggerRef.current;
+      const rect = trigger?.getBoundingClientRect();
       if (!rect) return;
+      if (!isUncovered(trigger, rect)) { setStyle(null); return; }
       const width = Math.max(rect.width, MENU_MIN_WIDTH);
       const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
       const openUp = window.innerHeight - rect.bottom < MENU_HEIGHT && rect.top > MENU_HEIGHT;
@@ -115,8 +126,17 @@ export function SearchableMultiSelect({ label, allLabel, options, selected, onCh
   const { all, shown } = useMatches(listed, dropdown.search);
   // Options are compared as text; the value handed back keeps its original type (e.g. a number).
   const rawValue = (value) => options.map((o) => (Array.isArray(o) ? o[0] : o && typeof o === "object" ? o.value : o)).find((v) => String(v) === value);
-  const toggle = (value) =>
-    onChange(picked.includes(value) ? selected.filter((v) => String(v) !== value) : [...selected, rawValue(value)]);
+  const [cleared, setCleared] = useState(false); // "All" unticked: nothing shows ticked yet
+  useEffect(() => { if (!dropdown.open) setCleared(false); }, [dropdown.open]);
+  const allMode = selected.length === 0 && !cleared;
+  const toggle = (value) => {
+    // From "all", unticking one keeps every other option.
+    const current = allMode ? all.map((o) => rawValue(o.value) ?? o.value) : selected;
+    const next = current.some((v) => String(v) === value) ? current.filter((v) => String(v) !== value) : [...current, rawValue(value)];
+    setCleared(next.length === 0);
+    onChange(next.length === all.length ? [] : next);
+  };
+  const toggleAll = () => { setCleared(allMode); onChange([]); };
   const summary = selected.length === 0 ? allLabel
     : selected.length === 1 ? (all.find((o) => o.value === picked[0])?.label ?? picked[0])
       : `${selected.length} selected`;
@@ -131,14 +151,14 @@ export function SearchableMultiSelect({ label, allLabel, options, selected, onCh
           <div className="max-h-[230px] overflow-y-auto py-1" role="listbox" aria-multiselectable="true">
             {!dropdown.search.trim() && (
               <label className={`${ROW} border-b border-slate-100 font-bold`}>
-                <input type="checkbox" className="accent-[#7048e8]" checked={selected.length === 0} onChange={() => onChange([])} />
+                <input type="checkbox" className="accent-[#7048e8]" checked={allMode} onChange={toggleAll} />
                 {allLabel}
               </label>
             )}
             {shown.length === 0 && noMatches}
             {shown.map((o) => (
               <label key={o.value} className={ROW}>
-                <input type="checkbox" className="accent-[#7048e8]" checked={picked.includes(o.value)} onChange={() => toggle(o.value)} />
+                <input type="checkbox" className="accent-[#7048e8]" checked={allMode || picked.includes(o.value)} onChange={() => toggle(o.value)} />
                 <span className="truncate">{o.label}</span>
               </label>
             ))}
